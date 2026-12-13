@@ -1212,7 +1212,8 @@ function AppShell({
               }}
               onForceRebuild={() => runSync(true)}
               onForceRebuildQoder={() => runQoderSync(true)}
-              appVersion="0.7.0"
+              discoveredQoderModels={qoderBreakdown?.models ?? []}
+              appVersion="0.7.1"
               updateChecking={updateChecking}
               updateInstalling={updateInstalling}
               updateAvailableVersion={pendingUpdate?.version ?? null}

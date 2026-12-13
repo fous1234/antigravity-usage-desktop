@@ -88,6 +88,20 @@ impl Default for BudgetSettings {
     }
 }
 
+/// Qoder 模型自定义别名与渠道模式标注
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct QoderModelAlias {
+    /// 原始模型标识（如 UUID、auto、dfmodel 等）
+    pub model_key: String,
+    /// 用户自定义显示名称（为空时回退默认清洗名）
+    #[serde(default)]
+    pub display_name: String,
+    /// 渠道模式标签："tokenplan" | "free" | "official" | "custom" | "unclassified"
+    #[serde(default)]
+    pub plan_mode: String,
+}
+
 /// 应用持久化设置
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -100,6 +114,9 @@ pub struct AppSettings {
     /// 是否启用 Qoder 统计与后台文件监听（默认开启）
     #[serde(default = "default_true")]
     pub qoder_enabled: bool,
+    /// Qoder 模型别名与模式标注（如阿里云 TokenPlan / 免费模型）
+    #[serde(default)]
+    pub qoder_model_aliases: Vec<QoderModelAlias>,
     /// 界面主题："system" | "light" | "dark"
     pub theme: String,
     /// 界面语言："zh-CN" | "en-US"
@@ -571,13 +588,28 @@ pub struct QoderSyncSummary {
 pub struct QoderBreakdownItem {
     /// 原始键（项目路径或原始模型名）
     pub key: String,
-    /// 展示名（项目短名或清洗后的模型名）
+    /// 展示名（项目短名或清洗/别名后的模型名）
     pub label: String,
     /// 完整路径或原始模型标识（用于副标题与筛选）
     pub subtitle: String,
+    /// 模式标签（仅模型维度有效："tokenplan" | "free" | "official" | "custom" | "unclassified"）
+    pub plan_mode: String,
     pub sessions: u64,
     pub metrics: UsageMetrics,
+    /// Token 占比（0.0 ~ 1.0，含真实 + 本地估算）
     pub share_ratio: f64,
+    /// 调用次数占比（0.0 ~ 1.0）
+    pub call_share_ratio: f64,
+    /// 官方模型累计积分消耗（Credits）
+    pub credits: f64,
+    /// 真实上报 Token 总数
+    pub real_tokens: u64,
+    /// 本地估算 Token 总数
+    pub estimated_tokens: u64,
+    /// 是否包含本地估算成分
+    pub has_estimated: bool,
+    /// 是否包含至少一条上报了非零真实 Token 的记录
+    pub has_token_usage: bool,
     /// 是否命中至少一条模型单价配置（用于区分 $0 与 --）
     pub pricing_matched: bool,
 }
@@ -588,6 +620,16 @@ pub struct QoderBreakdownItem {
 pub struct QoderOverviewResponse {
     pub dir_detected: bool,
     pub totals: UsageMetrics,
+    /// 真实上报 Token 总数
+    pub real_tokens: u64,
+    /// 本地估算 Token 总数
+    pub estimated_tokens: u64,
+    /// 是否包含本地估算成分
+    pub has_estimated: bool,
+    /// 官方模型累计积分消耗（Credits）
+    pub total_credits: f64,
+    /// 上报了非零真实 Token 的调用次数
+    pub token_reported_calls: u64,
     pub total_sessions: u64,
     pub subagent_sessions: u64,
     pub active_days: u64,
@@ -603,6 +645,10 @@ pub struct QoderOverviewResponse {
 pub struct QoderBreakdownResponse {
     pub dir_detected: bool,
     pub totals: UsageMetrics,
+    pub real_tokens: u64,
+    pub estimated_tokens: u64,
+    pub has_estimated: bool,
+    pub total_credits: f64,
     pub projects: Vec<QoderBreakdownItem>,
     pub models: Vec<QoderBreakdownItem>,
 }
@@ -614,10 +660,14 @@ pub struct QoderSubagentSummary {
     pub session_id: String,
     pub short_id: String,
     pub primary_model: String,
+    pub plan_mode: String,
     pub log_size_bytes: u64,
     pub started_at_ms: i64,
     pub last_activity_ms: i64,
     pub metrics: UsageMetrics,
+    pub credits: f64,
+    pub has_token_usage: bool,
+    pub has_estimated: bool,
     pub pricing_matched: bool,
 }
 
@@ -631,11 +681,15 @@ pub struct QoderSessionRow {
     pub project_name: String,
     pub project_path: String,
     pub primary_model: String,
+    pub plan_mode: String,
     pub models: Vec<String>,
     pub started_at_ms: i64,
     pub last_activity_ms: i64,
     pub log_size_bytes: u64,
     pub metrics: UsageMetrics,
+    pub credits: f64,
+    pub has_token_usage: bool,
+    pub has_estimated: bool,
     pub pricing_matched: bool,
     pub subagent_count: u64,
     pub subagents: Vec<QoderSubagentSummary>,
@@ -673,11 +727,15 @@ pub struct QoderSessionCallEvent {
     pub is_subagent: bool,
     pub subagent_short_id: Option<String>,
     pub model_display: String,
+    pub plan_mode: String,
     pub input_tokens: u64,
     pub cache_read_tokens: u64,
     pub cache_creation_tokens: u64,
     pub output_tokens: u64,
     pub total_tokens: u64,
+    pub credits: f64,
+    pub has_token_usage: bool,
+    pub is_estimated: bool,
     pub context_usage_ratio: Option<f64>,
     pub estimated_cost_usd: f64,
     pub pricing_matched: bool,
@@ -692,10 +750,14 @@ pub struct QoderSessionDetailResponse {
     pub project_name: String,
     pub project_path: String,
     pub primary_model: String,
+    pub plan_mode: String,
     pub started_at_ms: i64,
     pub last_activity_ms: i64,
     pub log_size_bytes: u64,
     pub metrics: UsageMetrics,
+    pub credits: f64,
+    pub has_token_usage: bool,
+    pub has_estimated: bool,
     pub pricing_matched: bool,
     pub events: Vec<QoderSessionCallEvent>,
 }

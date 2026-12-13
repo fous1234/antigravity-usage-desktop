@@ -12,6 +12,7 @@ import {
 import {
   api,
   formatBytes,
+  formatCredits,
   formatExact,
   formatPercent,
   formatTokens,
@@ -86,7 +87,7 @@ export function QoderSessionsTab({
 
   if (!qoderEnabled || !data || !data.dirDetected) {
     return (
-      <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-10 text-center space-y-3">
+      <div className="bento-card p-12 text-center space-y-3">
         <div className="text-sm font-semibold">
           {!qoderEnabled ? t("qoderDisabledTitle") : t("qoderNotDetectedTitle")}
         </div>
@@ -95,7 +96,7 @@ export function QoderSessionsTab({
         </p>
         <button
           onClick={onGoSettings}
-          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-950 cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-medium bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200 transition cursor-pointer"
         >
           <Settings className="w-3.5 h-3.5" />
           {t("qoderGoSettings")}
@@ -104,15 +105,23 @@ export function QoderSessionsTab({
     );
   }
 
+  const modeBadgeLabel = (mode: string) => {
+    if (mode === "tokenplan") return t("qoderModeTokenPlan");
+    if (mode === "free") return t("qoderModeFree");
+    if (mode === "custom") return t("qoderModeCustom");
+    if (mode === "official") return t("qoderModeOfficial");
+    return t("qoderModeUnclassified");
+  };
+
   return (
     <div className="space-y-4">
-      {/* 筛选栏 */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      {/* 筛选栏（.bento-card 紧凑布局） */}
+      <div className="bento-card px-4 py-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <select
             value={projectFilter}
             onChange={(e) => onProjectFilterChange(e.target.value)}
-            className="px-3 py-1.5 text-xs rounded-xl border border-[var(--border)] bg-[var(--surface)] text-[var(--fg)]"
+            className="px-3 py-1.5 text-xs rounded-full border border-[var(--border)] bg-[var(--surface-muted)]/60 text-[var(--fg)] cursor-pointer"
           >
             <option value="">{t("qoderAllProjects")}</option>
             {data.availableProjects.map((p) => (
@@ -125,7 +134,7 @@ export function QoderSessionsTab({
           <select
             value={modelFilter}
             onChange={(e) => onModelFilterChange(e.target.value)}
-            className="px-3 py-1.5 text-xs rounded-xl border border-[var(--border)] bg-[var(--surface)] text-[var(--fg)] font-mono"
+            className="px-3 py-1.5 text-xs rounded-full border border-[var(--border)] bg-[var(--surface-muted)]/60 text-[var(--fg)] font-mono cursor-pointer"
           >
             <option value="">{t("qoderAllModels")}</option>
             {data.availableModels.map((m) => (
@@ -141,9 +150,9 @@ export function QoderSessionsTab({
         </div>
       </div>
 
-      {/* 按日折叠分组列表 */}
+      {/* 按日折叠分组卡片流（对齐 Antigravity v0.6 SessionsTab） */}
       {groupedByDate.length === 0 ? (
-        <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-10 text-center text-xs text-[var(--fg-muted)]">
+        <div className="bento-card p-12 text-center text-sm text-[var(--fg-muted)]">
           {t("qoderEmptyRange")}
         </div>
       ) : (
@@ -151,19 +160,21 @@ export function QoderSessionsTab({
           {groupedByDate.map(([dateKey, rows]) => {
             const isCollapsed = !!collapsedDates[dateKey];
             const dayTokens = rows.reduce((s, r) => s + r.metrics.totalTokens, 0);
+            const dayCredits = rows.reduce((s, r) => s + r.credits, 0);
+            const dayCalls = rows.reduce((s, r) => s + r.metrics.calls, 0);
             const dayCost = rows.reduce((s, r) => s + r.metrics.estimatedCostUsd, 0);
             const dayPriced = rows.some((r) => r.pricingMatched);
 
             return (
               <div
                 key={dateKey}
-                className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] overflow-hidden"
+                className="bento-card overflow-hidden"
               >
                 <button
                   onClick={() =>
                     setCollapsedDates((prev) => ({ ...prev, [dateKey]: !prev[dateKey] }))
                   }
-                  className="w-full px-4 py-3 bg-[var(--surface-muted)]/60 flex flex-wrap items-center justify-between gap-2 text-left cursor-pointer hover:bg-[var(--surface-muted)] transition"
+                  className="w-full px-5 py-3.5 bg-[var(--surface-muted)]/45 flex flex-wrap items-center justify-between gap-2 text-left cursor-pointer hover:bg-[var(--surface-muted)]/75 transition"
                 >
                   <div className="flex items-center gap-2 text-xs font-semibold">
                     {isCollapsed ? (
@@ -172,23 +183,33 @@ export function QoderSessionsTab({
                       <ChevronDown className="w-4 h-4 text-[var(--fg-muted)]" />
                     )}
                     <CalendarDays className="w-3.5 h-3.5 text-[var(--fg-muted)]" />
-                    <span className="tabular-nums">{dateKey}</span>
+                    <span className="tabular-nums text-[13px]">{dateKey}</span>
                     <span className="px-2 py-0.5 rounded-full text-[11px] font-normal bg-[var(--surface)] border border-[var(--border)] text-[var(--fg-muted)]">
                       {t("sessionsDailyCount", { count: rows.length })}
                     </span>
                   </div>
-                  <div className="flex items-center gap-4 text-xs tabular-nums">
-                    <span className="font-semibold">{formatTokens(dayTokens)} Tokens</span>
-                    {showEstimatedCost && (
-                      <span className="text-[var(--fg-muted)]">
-                        {dayPriced ? formatUsd(dayCost) : "--"}
+                  <div className="flex items-center gap-3 text-xs tabular-nums">
+                    <span className="text-[var(--fg-muted)]">
+                      {t("qoderMetricCalls", { count: dayCalls })}
+                    </span>
+                    {dayCredits > 0 && (
+                      <span className="px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 font-medium text-[11px]">
+                        {formatCredits(dayCredits)} cr
+                      </span>
+                    )}
+                    {dayTokens > 0 && (
+                      <span className="font-semibold text-[13px]">{formatTokens(dayTokens)}</span>
+                    )}
+                    {showEstimatedCost && dayPriced && (
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 font-medium text-[11px]">
+                        {formatUsd(dayCost)}
                       </span>
                     )}
                   </div>
                 </button>
 
                 {!isCollapsed && (
-                  <div className="divide-y divide-[var(--border)]">
+                  <div className="p-3.5 space-y-2.5 bg-[var(--surface-muted)]/15">
                     {rows.map((row) => {
                       const totalSafe = Math.max(1, row.metrics.totalTokens);
                       const inPct = (row.metrics.inputTokens / totalSafe) * 100;
@@ -197,7 +218,10 @@ export function QoderSessionsTab({
                       const subsOpen = !!expandedSubs[row.sessionId];
 
                       return (
-                        <div key={row.sessionId} className="p-4 space-y-2.5">
+                        <div
+                          key={row.sessionId}
+                          className="rounded-xl border border-[var(--border)] bg-[var(--surface)] hover:border-zinc-400/70 dark:hover:border-zinc-600 p-3.5 space-y-2.5 transition"
+                        >
                           <div className="flex flex-wrap items-center justify-between gap-3">
                             <div
                               onClick={() => openDetail(row.sessionId)}
@@ -207,11 +231,14 @@ export function QoderSessionsTab({
                                 <span className="text-xs font-semibold group-hover:underline">
                                   {row.projectName}
                                 </span>
-                                <span className="text-[11px] font-mono px-1.5 py-0.5 rounded-md bg-[var(--surface-muted)] text-[var(--fg-muted)]">
+                                <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-[var(--surface-muted)] text-[var(--fg-muted)]">
                                   {t("qoderSessionIdPrefix")} #{row.shortId}
                                 </span>
-                                <span className="text-[11px] font-mono px-1.5 py-0.5 rounded-md border border-[var(--border)] text-[var(--fg-muted)]">
+                                <span className="text-[11px] font-mono px-2 py-0.5 rounded-full border border-[var(--border)] text-[var(--fg-muted)]">
                                   {row.primaryModel}
+                                </span>
+                                <span className="text-[10px] px-2 py-0.5 rounded-full bg-zinc-900/6 dark:bg-zinc-100/10 text-[var(--fg-muted)]">
+                                  {modeBadgeLabel(row.planMode)}
                                 </span>
                                 {row.subagentCount > 0 && (
                                   <button
@@ -230,7 +257,7 @@ export function QoderSessionsTab({
                                   </button>
                                 )}
                               </div>
-                              <div className="flex flex-wrap items-center gap-3 mt-1 text-[11px] text-[var(--fg-muted)] tabular-nums">
+                              <div className="flex flex-wrap items-center gap-3 mt-1.5 text-[11px] text-[var(--fg-muted)] tabular-nums">
                                 <span className="inline-flex items-center gap-1 truncate max-w-64" title={row.projectPath}>
                                   <FolderGit2 className="w-3 h-3 shrink-0" />
                                   <span className="truncate">{row.projectPath}</span>
@@ -243,27 +270,46 @@ export function QoderSessionsTab({
 
                             <div
                               onClick={() => openDetail(row.sessionId)}
-                              className="text-right shrink-0 cursor-pointer space-y-1 min-w-44"
+                              className="text-right shrink-0 cursor-pointer space-y-1.5 min-w-48"
                             >
                               <div className="flex items-center justify-end gap-2 text-xs tabular-nums">
-                                <span className="font-semibold" title={formatExact(row.metrics.totalTokens)}>
+                                <span
+                                  className="font-semibold text-[13px]"
+                                  title={formatExact(row.metrics.totalTokens)}
+                                >
                                   {formatTokens(row.metrics.totalTokens)}
                                 </span>
-                                <span className="text-[11px] text-emerald-600 dark:text-emerald-400">
-                                  {formatPercent(row.metrics.cacheHitRate)}
-                                </span>
-                                {showEstimatedCost && (
+                                {row.hasEstimated && (
+                                  <span className="px-1.5 py-0.5 rounded-md text-[10px] bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300">
+                                    {t("qoderEstBadge")}
+                                  </span>
+                                )}
+                                {row.hasTokenUsage && (
+                                  <span className="text-[11px] text-teal-600 dark:text-teal-400 font-medium">
+                                    {formatPercent(row.metrics.cacheHitRate)}
+                                  </span>
+                                )}
+                                {row.credits > 0 && (
+                                  <span className="px-1.5 py-0.5 rounded-md text-[10px] font-medium bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300">
+                                    {formatCredits(row.credits)} cr
+                                  </span>
+                                )}
+                                {showEstimatedCost && row.pricingMatched && (
                                   <span className="text-[11px] text-[var(--fg-muted)]">
-                                    {row.pricingMatched
-                                      ? formatUsd(row.metrics.estimatedCostUsd)
-                                      : "--"}
+                                    {formatUsd(row.metrics.estimatedCostUsd)}
                                   </span>
                                 )}
                               </div>
-                              <div className="h-1.5 w-full rounded-full overflow-hidden bg-[var(--surface-muted)] flex">
-                                <div className="bg-sky-500 h-full" style={{ width: `${inPct}%` }} />
-                                <div className="bg-emerald-500 h-full" style={{ width: `${cachePct}%` }} />
-                                <div className="bg-violet-500 h-full" style={{ width: `${outPct}%` }} />
+                              <div className="h-1.5 w-full rounded-full overflow-hidden bg-[var(--surface-muted)] flex gap-0.5">
+                                {cachePct > 0 && (
+                                  <div className="bg-zinc-800 dark:bg-zinc-200 h-full" style={{ width: `${cachePct}%` }} />
+                                )}
+                                {inPct > 0 && (
+                                  <div className="bg-sky-500 h-full" style={{ width: `${inPct}%` }} />
+                                )}
+                                {outPct > 0 && (
+                                  <div className="bg-teal-500 h-full" style={{ width: `${outPct}%` }} />
+                                )}
                               </div>
                             </div>
                           </div>
@@ -369,26 +415,37 @@ export function QoderSessionsTab({
                       </div>
                       <div className="flex flex-wrap items-center gap-3 text-[11px] tabular-nums text-[var(--fg-muted)]">
                         <span className="font-semibold text-[var(--fg)]">
+                          {ev.isEstimated ? "~" : ""}
                           {formatExact(ev.totalTokens)} Tokens
                         </span>
+                        {ev.isEstimated && (
+                          <span className="px-1 py-0.5 rounded text-[10px] bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300">
+                            {t("qoderEstBadge")}
+                          </span>
+                        )}
                         <span className="text-sky-600 dark:text-sky-400">
                           {t("legendNewInput")} {formatExact(ev.inputTokens)}
                         </span>
-                        <span className="text-emerald-600 dark:text-emerald-400">
-                          {t("legendCacheRead")} {formatExact(ev.cacheReadTokens)}
-                        </span>
+                        {ev.hasTokenUsage && (
+                          <span className="text-emerald-600 dark:text-emerald-400">
+                            {t("legendCacheRead")} {formatExact(ev.cacheReadTokens)}
+                          </span>
+                        )}
                         <span className="text-violet-600 dark:text-violet-400">
                           {t("legendOutput")} {formatExact(ev.outputTokens)}
                         </span>
+                        {ev.credits > 0 && (
+                          <span className="font-medium text-amber-600 dark:text-amber-400">
+                            {formatCredits(ev.credits)} Credits
+                          </span>
+                        )}
                         {ev.contextUsageRatio !== null && (
                           <span>
                             {t("qoderContextRatio")} {(ev.contextUsageRatio * 100).toFixed(1)}%
                           </span>
                         )}
-                        {showEstimatedCost && (
-                          <span>
-                            {ev.pricingMatched ? formatUsd(ev.estimatedCostUsd) : "--"}
-                          </span>
+                        {showEstimatedCost && ev.pricingMatched && (
+                          <span>{formatUsd(ev.estimatedCostUsd)}</span>
                         )}
                       </div>
                     </div>

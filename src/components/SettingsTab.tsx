@@ -20,6 +20,8 @@ import {
   formatTokens,
   formatUsd,
   ModelPricing,
+  QoderBreakdownItem,
+  QoderModelAlias,
   QuotaCalibrationSuggestion,
   QuotaMetric,
   SettingsResponse,
@@ -38,6 +40,7 @@ interface Props {
   ) => void;
   onForceRebuild: () => void;
   onForceRebuildQoder: () => void;
+  discoveredQoderModels: QoderBreakdownItem[];
   appVersion: string;
   updateChecking: boolean;
   updateInstalling: boolean;
@@ -55,6 +58,7 @@ export function SettingsTab({
   onSaved,
   onForceRebuild,
   onForceRebuildQoder,
+  discoveredQoderModels,
   appVersion,
   updateChecking,
   updateInstalling,
@@ -172,6 +176,29 @@ export function SettingsTab({
     next[idx] = { ...next[idx], [field]: value };
     setDraft({ ...draft, modelPricing: next });
   };
+
+  const updateQoderAlias = (
+    modelKey: string,
+    field: "displayName" | "planMode",
+    value: string,
+  ) => {
+    const list = [...(draft.qoderModelAliases ?? [])];
+    const idx = list.findIndex((a) => a.modelKey === modelKey);
+    if (idx >= 0) {
+      list[idx] = { ...list[idx], [field]: value };
+    } else {
+      const nextItem: QoderModelAlias = {
+        modelKey,
+        displayName: field === "displayName" ? value : "",
+        planMode: field === "planMode" ? value : "",
+      };
+      list.push(nextItem);
+    }
+    setDraft({ ...draft, qoderModelAliases: list });
+  };
+
+  const getQoderAlias = (modelKey: string): QoderModelAlias | undefined =>
+    (draft.qoderModelAliases ?? []).find((a) => a.modelKey === modelKey);
 
   const draftLang = normalizeLanguage(draft.language);
 
@@ -334,6 +361,64 @@ export function SettingsTab({
             <RefreshCw className="w-3.5 h-3.5" />
             {t("qoderSettingsRebuild")}
           </button>
+        </div>
+
+        {/* Qoder 模型别名与模式标注（阿里云 TokenPlan / 免费模型等） */}
+        <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
+          <div>
+            <div className="text-xs font-semibold text-slate-900 dark:text-white">
+              {t("qoderAliasTitle")}
+            </div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+              {t("qoderAliasDesc")}
+            </p>
+          </div>
+          {discoveredQoderModels.length === 0 ? (
+            <div className="text-xs text-slate-500 dark:text-slate-400 py-2">
+              {t("qoderAliasEmpty")}
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {discoveredQoderModels.map((m) => {
+                const alias = getQoderAlias(m.key);
+                return (
+                  <div
+                    key={m.key}
+                    className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center text-xs"
+                  >
+                    <div
+                      className="md:col-span-5 font-mono text-[11px] text-slate-600 dark:text-slate-300 truncate"
+                      title={m.key}
+                    >
+                      {m.key}
+                    </div>
+                    <input
+                      type="text"
+                      value={alias?.displayName ?? ""}
+                      onChange={(e) =>
+                        updateQoderAlias(m.key, "displayName", e.target.value)
+                      }
+                      placeholder={t("qoderAliasNamePlaceholder")}
+                      className="md:col-span-4 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 text-xs"
+                    />
+                    <select
+                      value={alias?.planMode || m.planMode || "unclassified"}
+                      onChange={(e) =>
+                        updateQoderAlias(m.key, "planMode", e.target.value)
+                      }
+                      className="md:col-span-3 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 text-xs"
+                    >
+                      <option value="tokenplan">{t("qoderModeTokenPlan")}</option>
+                      <option value="free">{t("qoderModeFree")}</option>
+                      <option value="official">{t("qoderModeOfficial")}</option>
+                      <option value="custom">{t("qoderModeCustom")}</option>
+                      <option value="unclassified">{t("qoderModeUnclassified")}</option>
+                    </select>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
 

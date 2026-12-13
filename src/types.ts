@@ -139,10 +139,17 @@ export type AppLanguage = "zh-CN" | "en-US";
 
 export type AgentSource = "antigravity" | "qoder";
 
+export interface QoderModelAlias {
+  modelKey: string;
+  displayName: string;
+  planMode: string;
+}
+
 export interface AppSettings {
   customDataDir: string | null;
   qoderDataDir: string | null;
   qoderEnabled: boolean;
+  qoderModelAliases: QoderModelAlias[];
   theme: "system" | "light" | "dark" | string;
   language: AppLanguage | string;
   showEstimatedCost: boolean;
@@ -342,15 +349,27 @@ export interface QoderBreakdownItem {
   key: string;
   label: string;
   subtitle: string;
+  planMode: string;
   sessions: number;
   metrics: UsageMetrics;
   shareRatio: number;
+  callShareRatio: number;
+  credits: number;
+  realTokens: number;
+  estimatedTokens: number;
+  hasEstimated: boolean;
+  hasTokenUsage: boolean;
   pricingMatched: boolean;
 }
 
 export interface QoderOverviewResponse {
   dirDetected: boolean;
   totals: UsageMetrics;
+  realTokens: number;
+  estimatedTokens: number;
+  hasEstimated: boolean;
+  totalCredits: number;
+  tokenReportedCalls: number;
   totalSessions: number;
   subagentSessions: number;
   activeDays: number;
@@ -363,6 +382,10 @@ export interface QoderOverviewResponse {
 export interface QoderBreakdownResponse {
   dirDetected: boolean;
   totals: UsageMetrics;
+  realTokens: number;
+  estimatedTokens: number;
+  hasEstimated: boolean;
+  totalCredits: number;
   projects: QoderBreakdownItem[];
   models: QoderBreakdownItem[];
 }
@@ -371,10 +394,14 @@ export interface QoderSubagentSummary {
   sessionId: string;
   shortId: string;
   primaryModel: string;
+  planMode: string;
   logSizeBytes: number;
   startedAtMs: number;
   lastActivityMs: number;
   metrics: UsageMetrics;
+  credits: number;
+  hasTokenUsage: boolean;
+  hasEstimated: boolean;
   pricingMatched: boolean;
 }
 
@@ -385,11 +412,15 @@ export interface QoderSessionRow {
   projectName: string;
   projectPath: string;
   primaryModel: string;
+  planMode: string;
   models: string[];
   startedAtMs: number;
   lastActivityMs: number;
   logSizeBytes: number;
   metrics: UsageMetrics;
+  credits: number;
+  hasTokenUsage: boolean;
+  hasEstimated: boolean;
   pricingMatched: boolean;
   subagentCount: number;
   subagents: QoderSubagentSummary[];
@@ -418,11 +449,15 @@ export interface QoderSessionCallEvent {
   isSubagent: boolean;
   subagentShortId: string | null;
   modelDisplay: string;
+  planMode: string;
   inputTokens: number;
   cacheReadTokens: number;
   cacheCreationTokens: number;
   outputTokens: number;
   totalTokens: number;
+  credits: number;
+  hasTokenUsage: boolean;
+  isEstimated: boolean;
   contextUsageRatio: number | null;
   estimatedCostUsd: number;
   pricingMatched: boolean;
@@ -434,10 +469,14 @@ export interface QoderSessionDetailResponse {
   projectName: string;
   projectPath: string;
   primaryModel: string;
+  planMode: string;
   startedAtMs: number;
   lastActivityMs: number;
   logSizeBytes: number;
   metrics: UsageMetrics;
+  credits: number;
+  hasTokenUsage: boolean;
+  hasEstimated: boolean;
   pricingMatched: boolean;
   events: QoderSessionCallEvent[];
 }
@@ -688,4 +727,11 @@ export function formatBytes(bytes: number): string {
     idx += 1;
   }
   return idx === 0 ? `${Math.round(val)} B` : `${val.toFixed(1)} ${units[idx]}`;
+}
+
+/** 格式化 Qoder 官方 Credits 积分 */
+export function formatCredits(credits: number): string {
+  if (!Number.isFinite(credits) || credits <= 0) return "--";
+  if (credits < 0.01) return credits.toFixed(4);
+  return credits.toFixed(2);
 }

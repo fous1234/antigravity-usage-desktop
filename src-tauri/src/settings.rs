@@ -66,6 +66,7 @@ impl Default for AppSettings {
             custom_data_dir: None,
             qoder_data_dir: None,
             qoder_enabled: true,
+            qoder_model_aliases: Vec::new(),
             theme: "system".to_string(),
             language: "zh-CN".to_string(),
             show_estimated_cost: true,
