@@ -392,6 +392,18 @@ const zhCN = {
   qoderTrendByCalls: "按调用次数",
   qoderColCredits: "官方积分",
   qoderMetricCalls: "{count} 次调用",
+  qoderEstBadge: "~估算",
+  qoderEstBreakdownTip: "其中真实上报 {real} · 本地字符/上下文估算 {est}",
+  qoderModeCol: "模式/渠道",
+  qoderModeTokenPlan: "阿里云 TokenPlan",
+  qoderModeFree: "免费模型",
+  qoderModeOfficial: "官方路由",
+  qoderModeCustom: "自定义模型",
+  qoderModeUnclassified: "待标注 UUID",
+  qoderAliasTitle: "Qoder 模型别名与模式标注",
+  qoderAliasDesc: "Qoder 本地模型目录加密存储，纯离线无法解码 UUID 对应的套餐渠道；可在此一次性将 UUID 标注为阿里云 TokenPlan 或免费模型，保存即生效。",
+  qoderAliasEmpty: "尚未扫描到 Qoder 模型，请先切换到 Qoder 视图或点击刷新。",
+  qoderAliasNamePlaceholder: "输入易读名称（如 Qwen3-Coder）",
 } as const;
 
 export type I18nKey = keyof typeof zhCN;
@@ -779,6 +791,18 @@ const enUS: Record<I18nKey, string> = {
   qoderTrendByCalls: "By Calls",
   qoderColCredits: "Credits",
   qoderMetricCalls: "{count} calls",
+  qoderEstBadge: "~Est",
+  qoderEstBreakdownTip: "Real reported {real} · Local char/context estimate {est}",
+  qoderModeCol: "Plan / Mode",
+  qoderModeTokenPlan: "Alibaba TokenPlan",
+  qoderModeFree: "Free Model",
+  qoderModeOfficial: "Official Route",
+  qoderModeCustom: "Custom Model",
+  qoderModeUnclassified: "Unlabeled UUID",
+  qoderAliasTitle: "Qoder Model Aliases & Plan Labels",
+  qoderAliasDesc: "Qoder's local model catalog is encrypted; label discovered UUID models here (e.g. Alibaba TokenPlan or Free Model) and save to apply immediately.",
+  qoderAliasEmpty: "No Qoder models scanned yet. Switch to Qoder or click Refresh first.",
+  qoderAliasNamePlaceholder: "Display name (e.g. Qwen3-Coder)",
 };
 
 interface I18nContextValue {

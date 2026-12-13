@@ -1,7 +1,8 @@
 use crate::models::{
-    ModelPricing, QoderBreakdownItem, QoderBreakdownResponse, QoderOverviewResponse,
-    QoderSessionCallEvent, QoderSessionDetailResponse, QoderSessionQuery, QoderSessionRow,
-    QoderSessionsResponse, QoderSubagentSummary, QoderSyncSummary, TrendPoint, UsageMetrics,
+    ModelPricing, QoderBreakdownItem, QoderBreakdownResponse, QoderModelAlias,
+    QoderOverviewResponse, QoderSessionCallEvent, QoderSessionDetailResponse, QoderSessionQuery,
+    QoderSessionRow, QoderSessionsResponse, QoderSubagentSummary, QoderSyncSummary, TrendPoint,
+    UsageMetrics,
 };
 use crate::settings::estimate_cost_usd;
 use chrono::{DateTime, FixedOffset, Local, TimeZone, Utc};
@@ -46,6 +47,7 @@ struct ParsedQoderEvent {
     total_tokens: u64,
     credits: f64,
     has_token_usage: bool,
+    is_estimated: bool,
     context_usage_ratio: Option<f64>,
 }
 
@@ -66,7 +68,112 @@ struct RawEventRow {
     total_tokens: u64,
     credits: f64,
     has_token_usage: bool,
+    is_estimated: bool,
     context_usage_ratio: Option<f64>,
+}
+
+const DEFAULT_CONTEXT_WINDOW: u64 = 200_000;
+
+/// 纯内存字符 Token 估算（CJK 字符按 1.5 Token/字，ASCII/代码按 0.25 Token/字符，绝不保存原文本）
+pub fn estimate_tokens_from_str(text: &str) -> u64 {
+    if text.is_empty() {
+        return 0;
+    }
+    let mut cjk_count = 0_u64;
+    let mut other_count = 0_u64;
+    for ch in text.chars() {
+        let cp = ch as u32;
+        if (0x4E00..=0x9FFF).contains(&cp)
+            || (0x3400..=0x4DBF).contains(&cp)
+            || (0x3000..=0x303F).contains(&cp)
+            || (0xFF00..=0xFFEF).contains(&cp)
+        {
+            cjk_count += 1;
+        } else {
+            other_count += 1;
+        }
+    }
+    let est = (cjk_count as f64) * 1.5 + (other_count as f64) * 0.25;
+    est.ceil() as u64
+}
+
+/// 瞬时统计 JSON message.content 的估算 Token 数（仅计算长度后立即丢弃，绝不落盘或输出文本）
+fn estimate_message_content_tokens(msg: &serde_json::Map<String, Value>) -> u64 {
+    let Some(content) = msg.get("content") else {
+        return 0;
+    };
+    match content {
+        Value::String(s) => estimate_tokens_from_str(s),
+        Value::Array(arr) => {
+            let mut sum = 0_u64;
+            for item in arr {
+                if let Some(s) = item.as_str() {
+                    sum = sum.saturating_add(estimate_tokens_from_str(s));
+                } else if let Some(obj) = item.as_object() {
+                    for key in ["text", "thinking", "content"] {
+                        if let Some(v) = obj.get(key) {
+                            if let Some(s) = v.as_str() {
+                                sum = sum.saturating_add(estimate_tokens_from_str(s));
+                            } else if let Some(sub_arr) = v.as_array() {
+                                for sub in sub_arr {
+                                    if let Some(t) = sub.get("text").and_then(|x| x.as_str()) {
+                                        sum = sum.saturating_add(estimate_tokens_from_str(t));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if let Some(inp) = obj.get("input") {
+                        if let Ok(serialized) = serde_json::to_string(inp) {
+                            sum = sum.saturating_add(estimate_tokens_from_str(&serialized));
+                        }
+                    }
+                }
+            }
+            sum
+        }
+        _ => 0,
+    }
+}
+
+/// 推断模型默认渠道模式："custom" | "official" | "unclassified"
+pub fn default_plan_mode(model_raw: &str) -> &'static str {
+    let trimmed = model_raw.trim();
+    if trimmed.starts_with("qoder-custom-") {
+        "custom"
+    } else if is_uuid_like(trimmed) {
+        "unclassified"
+    } else {
+        "official"
+    }
+}
+
+/// 结合用户自定义别名与模式标注，解析模型最终展示名与模式标签
+pub fn resolve_qoder_model_identity(
+    model_raw: &str,
+    aliases: &[QoderModelAlias],
+) -> (String, String) {
+    let trimmed = model_raw.trim();
+    if let Some(alias) = aliases
+        .iter()
+        .find(|a| a.model_key.trim().eq_ignore_ascii_case(trimmed))
+    {
+        let display = if alias.display_name.trim().is_empty() {
+            clean_qoder_model_display(trimmed)
+        } else {
+            alias.display_name.trim().to_string()
+        };
+        let mode = if alias.plan_mode.trim().is_empty() {
+            default_plan_mode(trimmed).to_string()
+        } else {
+            alias.plan_mode.trim().to_string()
+        };
+        return (display, mode);
+    }
+    (
+        clean_qoder_model_display(trimmed),
+        default_plan_mode(trimmed).to_string(),
+    )
 }
 
 fn is_uuid_like(s: &str) -> bool {
@@ -218,6 +325,7 @@ impl QoderService {
                 total_tokens INTEGER NOT NULL,
                 credits REAL NOT NULL DEFAULT 0,
                 has_token_usage INTEGER NOT NULL DEFAULT 0,
+                is_estimated INTEGER NOT NULL DEFAULT 0,
                 context_usage_ratio REAL
             );
 
@@ -230,8 +338,8 @@ impl QoderService {
         )
         .map_err(|e| format!("初始化 Qoder 缓存表失败: {e}"))?;
 
-        // 向后兼容迁移（v0.7.0 -> v0.7.1）：补齐 credits / has_token_usage 列并清空扫描清单以触发一次完整重扫
-        let mut has_credits_col = false;
+        // 向后兼容迁移（v0.7.0 / v0.7.1-alpha -> v0.7.1）：补齐缺失列并清空扫描清单以触发一次完整重扫
+        let mut existing_cols: HashSet<String> = HashSet::new();
         {
             let mut stmt = conn
                 .prepare("PRAGMA table_info(qoder_usage_events)")
@@ -240,22 +348,37 @@ impl QoderService {
                 .query_map([], |row| row.get::<_, String>(1))
                 .map_err(|e| format!("读取 Qoder 表列信息失败: {e}"))?;
             for c in cols.flatten() {
-                if c == "credits" {
-                    has_credits_col = true;
-                    break;
-                }
+                existing_cols.insert(c);
             }
         }
-        if !has_credits_col {
-            conn.execute_batch(
-                "
-                ALTER TABLE qoder_usage_events ADD COLUMN credits REAL NOT NULL DEFAULT 0;
-                ALTER TABLE qoder_usage_events ADD COLUMN has_token_usage INTEGER NOT NULL DEFAULT 0;
-                DELETE FROM qoder_scanned_files;
-                DELETE FROM qoder_usage_events;
-                ",
+        let mut migrated = false;
+        if !existing_cols.contains("credits") {
+            conn.execute(
+                "ALTER TABLE qoder_usage_events ADD COLUMN credits REAL NOT NULL DEFAULT 0",
+                [],
             )
-            .map_err(|e| format!("升级 Qoder 缓存表结构失败: {e}"))?;
+            .map_err(|e| format!("升级 Qoder 表 credits 列失败: {e}"))?;
+            migrated = true;
+        }
+        if !existing_cols.contains("has_token_usage") {
+            conn.execute(
+                "ALTER TABLE qoder_usage_events ADD COLUMN has_token_usage INTEGER NOT NULL DEFAULT 0",
+                [],
+            )
+            .map_err(|e| format!("升级 Qoder 表 has_token_usage 列失败: {e}"))?;
+            migrated = true;
+        }
+        if !existing_cols.contains("is_estimated") {
+            conn.execute(
+                "ALTER TABLE qoder_usage_events ADD COLUMN is_estimated INTEGER NOT NULL DEFAULT 0",
+                [],
+            )
+            .map_err(|e| format!("升级 Qoder 表 is_estimated 列失败: {e}"))?;
+            migrated = true;
+        }
+        if migrated {
+            conn.execute_batch("DELETE FROM qoder_scanned_files; DELETE FROM qoder_usage_events;")
+                .map_err(|e| format!("重置 Qoder 旧版缓存失败: {e}"))?;
         }
 
         Ok(conn)
@@ -364,6 +487,9 @@ impl QoderService {
         let mut detected_cwd: Option<String> = None;
         let mut events_map: BTreeMap<String, ParsedQoderEvent> = BTreeMap::new();
         let mut bad_lines = 0usize;
+        // 仅在内存中维护累计上下文 Token 估算，绝不保存原文本
+        let mut current_context_window: u64 = DEFAULT_CONTEXT_WINDOW;
+        let mut running_context_tokens: u64 = 0;
 
         for (line_idx, line_res) in reader.lines().enumerate() {
             let Ok(line) = line_res else {
@@ -378,8 +504,12 @@ impl QoderService {
                 bad_lines += 1;
                 continue;
             }
-            // 快速预过滤：仅解析 assistant 行或首个含 cwd 的行，跳过快照/附件大行
-            if detected_cwd.is_some() && !trimmed.contains("\"assistant\"") {
+            // 快速预过滤：只解析 assistant / user / runtime-config 行，跳过文件历史快照与附件大行
+            if detected_cwd.is_some()
+                && !trimmed.contains("\"assistant\"")
+                && !trimmed.contains("\"user\"")
+                && !trimmed.contains("\"runtime-config\"")
+            {
                 continue;
             }
 
@@ -397,7 +527,38 @@ impl QoderService {
                 }
             }
 
-            if val.get("type").and_then(|v| v.as_str()) != Some("assistant") {
+            let row_type = val.get("type").and_then(|v| v.as_str()).unwrap_or("");
+            if row_type == "runtime-config" {
+                if let Some(cw) = val.get("contextWindow").and_then(|v| v.as_u64()) {
+                    if cw >= 4096 {
+                        current_context_window = cw;
+                    }
+                }
+                continue;
+            }
+
+            if row_type == "user" {
+                let is_compact = val
+                    .get("isCompactSummary")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false)
+                    || val.get("compactBoundaryUuid").is_some();
+                let msg_est = val
+                    .get("message")
+                    .and_then(|v| v.as_object())
+                    .map(estimate_message_content_tokens)
+                    .unwrap_or(0);
+                if is_compact {
+                    running_context_tokens = msg_est.min(current_context_window);
+                } else {
+                    running_context_tokens = running_context_tokens
+                        .saturating_add(msg_est)
+                        .min(current_context_window);
+                }
+                continue;
+            }
+
+            if row_type != "assistant" {
                 continue;
             }
             let Some(msg) = val.get("message").and_then(|v| v.as_object()) else {
@@ -430,7 +591,7 @@ impl QoderService {
                 .and_then(|u| u.get("cache_creation_input_tokens"))
                 .and_then(|v| v.as_u64())
                 .unwrap_or(0);
-            let output_tokens = usage
+            let raw_output = usage
                 .and_then(|u| u.get("output_tokens"))
                 .and_then(|v| v.as_u64())
                 .unwrap_or(0);
@@ -440,10 +601,34 @@ impl QoderService {
                 .filter(|c| c.is_finite() && *c > 0.0)
                 .unwrap_or(0.0);
 
-            let has_token_usage = raw_input > 0 || output_tokens > 0 || cache_read > 0;
-            // 实测口径：Qoder 的 input_tokens 已包含 cache_read_input_tokens
-            let fresh_input = raw_input.saturating_sub(cache_read);
-            let total_tokens = raw_input.saturating_add(output_tokens);
+            let has_token_usage = raw_input > 0 || raw_output > 0 || cache_read > 0;
+            let context_usage_ratio = usage
+                .and_then(|u| u.get("context_usage_ratio"))
+                .and_then(|v| v.as_f64())
+                .filter(|r| r.is_finite() && *r > 0.0);
+
+            let chunk_out_est = estimate_message_content_tokens(msg);
+
+            // 三层 Token 口径：L1 真实上报 -> L2 context_usage_ratio 估算 -> L3 累计上下文字符估算
+            let (fresh_input, eff_cache_read, eff_output, total_tokens, is_estimated) =
+                if has_token_usage {
+                    let fi = raw_input.saturating_sub(cache_read);
+                    let tt = raw_input.saturating_add(raw_output);
+                    (fi, cache_read, raw_output, tt, false)
+                } else if let Some(ratio) = context_usage_ratio {
+                    let est_in = ((ratio * current_context_window as f64).round() as u64).max(1);
+                    let est_out = chunk_out_est.max(1);
+                    (est_in, 0, est_out, est_in.saturating_add(est_out), true)
+                } else {
+                    let est_in = running_context_tokens.max(1);
+                    let est_out = chunk_out_est;
+                    (est_in, 0, est_out, est_in.saturating_add(est_out), true)
+                };
+
+            // 将本分片输出估算累加进会话上下文（供下一轮 L3 估算使用）
+            running_context_tokens = running_context_tokens
+                .saturating_add(if has_token_usage { raw_output } else { chunk_out_est })
+                .min(current_context_window);
 
             let timestamp_ms = val
                 .get("timestamp")
@@ -452,11 +637,6 @@ impl QoderService {
                 .map(|dt| dt.timestamp_millis())
                 .unwrap_or(meta.mtime_ms);
             let local_date = self.format_local_date(timestamp_ms);
-
-            let context_usage_ratio = usage
-                .and_then(|u| u.get("context_usage_ratio"))
-                .and_then(|v| v.as_f64())
-                .filter(|r| r.is_finite() && *r >= 0.0);
 
             // 去重键：优先 usage.request_id，其次 requestTokenAnchor.requestId，再次 message.id，最后行号
             let unique_part = usage
@@ -478,19 +658,35 @@ impl QoderService {
                 .unwrap_or_else(|| format!("line-{line_idx}"));
             let event_key = format!("{}::{}", meta.session_id, unique_part);
 
-            // 合并同一流式请求的多条分片：保留非零 Token / 非零 Credits / 最新时间戳
+            // 合并同一流式请求的多条分片
             if let Some(existing) = events_map.get_mut(&event_key) {
-                if total_tokens > existing.total_tokens {
-                    existing.input_tokens = fresh_input;
-                    existing.cache_read_tokens = cache_read;
-                    existing.cache_creation_tokens = cache_creation;
-                    existing.output_tokens = output_tokens;
-                    existing.total_tokens = total_tokens;
+                if has_token_usage {
+                    // 真实上报永远优先覆盖之前的估算或旧分片
+                    if !existing.has_token_usage || total_tokens > existing.total_tokens {
+                        existing.input_tokens = fresh_input;
+                        existing.cache_read_tokens = eff_cache_read;
+                        existing.cache_creation_tokens = cache_creation;
+                        existing.output_tokens = eff_output;
+                        existing.total_tokens = total_tokens;
+                        existing.has_token_usage = true;
+                        existing.is_estimated = false;
+                    }
+                } else if !existing.has_token_usage {
+                    // 估算流式分片：输入取较大基准（或 L2 占比覆盖 L3），输出按分片累加
+                    if context_usage_ratio.is_some() {
+                        existing.input_tokens = fresh_input;
+                    } else if fresh_input > existing.input_tokens {
+                        existing.input_tokens = fresh_input;
+                    }
+                    existing.output_tokens = existing.output_tokens.saturating_add(chunk_out_est);
+                    existing.total_tokens = existing
+                        .input_tokens
+                        .saturating_add(existing.output_tokens);
+                    existing.is_estimated = true;
                 }
                 if credits > existing.credits {
                     existing.credits = credits;
                 }
-                existing.has_token_usage |= has_token_usage;
                 if context_usage_ratio.is_some() {
                     existing.context_usage_ratio = context_usage_ratio;
                 }
@@ -499,6 +695,10 @@ impl QoderService {
                     existing.local_date = local_date;
                 }
             } else {
+                let init_out = if is_estimated { eff_output.max(1) } else { eff_output };
+                let init_total = fresh_input
+                    .saturating_add(eff_cache_read)
+                    .saturating_add(init_out);
                 events_map.insert(
                     event_key.clone(),
                     ParsedQoderEvent {
@@ -508,12 +708,13 @@ impl QoderService {
                         timestamp_ms,
                         local_date,
                         input_tokens: fresh_input,
-                        cache_read_tokens: cache_read,
+                        cache_read_tokens: eff_cache_read,
                         cache_creation_tokens: cache_creation,
-                        output_tokens,
-                        total_tokens,
+                        output_tokens: init_out,
+                        total_tokens: init_total,
                         credits,
                         has_token_usage,
+                        is_estimated,
                         context_usage_ratio,
                     },
                 );
@@ -627,8 +828,8 @@ impl QoderService {
                             event_key, file_path, session_id, parent_session_id, is_subagent,
                             project_path, model_raw, model_display, timestamp_ms, local_date,
                             input_tokens, cache_read_tokens, cache_creation_tokens,
-                            output_tokens, total_tokens, credits, has_token_usage, context_usage_ratio
-                        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+                            output_tokens, total_tokens, credits, has_token_usage, is_estimated, context_usage_ratio
+                        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
                     )
                     .map_err(|e| format!("准备写入 Qoder 事件失败: {e}"))?;
 
@@ -652,6 +853,7 @@ impl QoderService {
                             ev.total_tokens as i64,
                             ev.credits,
                             if ev.has_token_usage { 1 } else { 0 },
+                            if ev.is_estimated { 1 } else { 0 },
                             ev.context_usage_ratio,
                         ])
                         .map_err(|e| format!("写入 Qoder 事件失败: {e}"))?;
@@ -711,7 +913,7 @@ impl QoderService {
             "SELECT event_key, session_id, parent_session_id, is_subagent, project_path,
                     model_raw, model_display, timestamp_ms, local_date,
                     input_tokens, cache_read_tokens, cache_creation_tokens,
-                    output_tokens, total_tokens, credits, has_token_usage, context_usage_ratio
+                    output_tokens, total_tokens, credits, has_token_usage, is_estimated, context_usage_ratio
              FROM qoder_usage_events WHERE 1 = 1",
         );
         let mut params_vec: Vec<String> = Vec::new();
@@ -747,7 +949,8 @@ impl QoderService {
                     total_tokens: row.get::<_, i64>(13)?.max(0) as u64,
                     credits: row.get::<_, f64>(14).unwrap_or(0.0).max(0.0),
                     has_token_usage: row.get::<_, i64>(15).unwrap_or(0) != 0,
-                    context_usage_ratio: row.get(16)?,
+                    is_estimated: row.get::<_, i64>(16).unwrap_or(0) != 0,
+                    context_usage_ratio: row.get(17)?,
                 })
             })
             .map_err(|e| format!("映射 Qoder 事件失败: {e}"))?;
@@ -782,12 +985,16 @@ impl QoderService {
         start_date: Option<&str>,
         end_date: Option<&str>,
         pricing: &[ModelPricing],
+        aliases: &[QoderModelAlias],
     ) -> Result<QoderOverviewResponse, String> {
         let dir_detected = data_dir.is_dir();
         let conn = self.open_cache_db()?;
         let events = self.load_events_in_range(&conn, start_date, end_date)?;
 
         let mut totals = UsageMetrics::default();
+        let mut real_tokens = 0_u64;
+        let mut estimated_tokens = 0_u64;
+        let mut has_estimated = false;
         let mut total_credits = 0.0_f64;
         let mut token_reported_calls = 0_u64;
         let mut any_priced = false;
@@ -797,9 +1004,13 @@ impl QoderService {
 
         struct AggBucket {
             display: String,
+            plan_mode: String,
             metrics: UsageMetrics,
             sessions: HashSet<String>,
             credits: f64,
+            real_tokens: u64,
+            estimated_tokens: u64,
+            has_estimated: bool,
             has_token_usage: bool,
             priced: bool,
         }
@@ -808,6 +1019,8 @@ impl QoderService {
         let mut model_acc: HashMap<String, AggBucket> = HashMap::new();
 
         for ev in &events {
+            let (resolved_display, resolved_mode) =
+                resolve_qoder_model_identity(&ev.model_raw, aliases);
             let (cost, matched) = estimate_qoder_cost(
                 &ev.model_raw,
                 ev.input_tokens,
@@ -815,12 +1028,17 @@ impl QoderService {
                 ev.output_tokens,
                 pricing,
             );
-            let priced_ev = matched && ev.has_token_usage;
+            let priced_ev = matched && ev.has_token_usage && !ev.is_estimated;
+            let eff_cost = if priced_ev { cost } else { 0.0 };
             if priced_ev {
                 any_priced = true;
             }
-            if ev.has_token_usage {
+            if ev.has_token_usage && !ev.is_estimated {
                 token_reported_calls += 1;
+                real_tokens = real_tokens.saturating_add(ev.total_tokens);
+            } else {
+                has_estimated = true;
+                estimated_tokens = estimated_tokens.saturating_add(ev.total_tokens);
             }
             total_credits += ev.credits;
 
@@ -828,7 +1046,7 @@ impl QoderService {
                 ev.input_tokens,
                 ev.cache_read_tokens,
                 ev.output_tokens,
-                if priced_ev { cost } else { 0.0 },
+                eff_cost,
                 0,
             );
             root_sessions.insert(ev.parent_session_id.clone());
@@ -843,7 +1061,7 @@ impl QoderService {
                     ev.input_tokens,
                     ev.cache_read_tokens,
                     ev.output_tokens,
-                    if priced_ev { cost } else { 0.0 },
+                    eff_cost,
                     0,
                 );
 
@@ -851,9 +1069,13 @@ impl QoderService {
                 .entry(ev.project_path.clone())
                 .or_insert_with(|| AggBucket {
                     display: extract_project_short_name(&ev.project_path),
+                    plan_mode: String::new(),
                     metrics: UsageMetrics::default(),
                     sessions: HashSet::new(),
                     credits: 0.0,
+                    real_tokens: 0,
+                    estimated_tokens: 0,
+                    has_estimated: false,
                     has_token_usage: false,
                     priced: false,
                 });
@@ -861,21 +1083,31 @@ impl QoderService {
                 ev.input_tokens,
                 ev.cache_read_tokens,
                 ev.output_tokens,
-                if priced_ev { cost } else { 0.0 },
+                eff_cost,
                 0,
             );
             p.sessions.insert(ev.parent_session_id.clone());
             p.credits += ev.credits;
-            p.has_token_usage |= ev.has_token_usage;
+            if ev.has_token_usage && !ev.is_estimated {
+                p.real_tokens = p.real_tokens.saturating_add(ev.total_tokens);
+                p.has_token_usage = true;
+            } else {
+                p.estimated_tokens = p.estimated_tokens.saturating_add(ev.total_tokens);
+                p.has_estimated = true;
+            }
             p.priced |= priced_ev;
 
             let m = model_acc
                 .entry(ev.model_raw.clone())
                 .or_insert_with(|| AggBucket {
-                    display: ev.model_display.clone(),
+                    display: resolved_display.clone(),
+                    plan_mode: resolved_mode.clone(),
                     metrics: UsageMetrics::default(),
                     sessions: HashSet::new(),
                     credits: 0.0,
+                    real_tokens: 0,
+                    estimated_tokens: 0,
+                    has_estimated: false,
                     has_token_usage: false,
                     priced: false,
                 });
@@ -883,12 +1115,18 @@ impl QoderService {
                 ev.input_tokens,
                 ev.cache_read_tokens,
                 ev.output_tokens,
-                if priced_ev { cost } else { 0.0 },
+                eff_cost,
                 0,
             );
             m.sessions.insert(ev.parent_session_id.clone());
             m.credits += ev.credits;
-            m.has_token_usage |= ev.has_token_usage;
+            if ev.has_token_usage && !ev.is_estimated {
+                m.real_tokens = m.real_tokens.saturating_add(ev.total_tokens);
+                m.has_token_usage = true;
+            } else {
+                m.estimated_tokens = m.estimated_tokens.saturating_add(ev.total_tokens);
+                m.has_estimated = true;
+            }
             m.priced |= priced_ev;
         }
 
@@ -916,11 +1154,6 @@ impl QoderService {
             b.metrics
                 .total_tokens
                 .cmp(&a.metrics.total_tokens)
-                .then_with(|| {
-                    b.credits
-                        .partial_cmp(&a.credits)
-                        .unwrap_or(std::cmp::Ordering::Equal)
-                })
                 .then_with(|| b.metrics.calls.cmp(&a.metrics.calls))
         };
 
@@ -934,11 +1167,15 @@ impl QoderService {
                     label: acc.display,
                     subtitle: path.clone(),
                     key: path,
+                    plan_mode: acc.plan_mode,
                     sessions: acc.sessions.len() as u64,
                     metrics: acc.metrics,
                     share_ratio: share,
                     call_share_ratio: call_share,
                     credits: acc.credits,
+                    real_tokens: acc.real_tokens,
+                    estimated_tokens: acc.estimated_tokens,
+                    has_estimated: acc.has_estimated,
                     has_token_usage: acc.has_token_usage,
                     pricing_matched: acc.priced,
                 }
@@ -957,11 +1194,15 @@ impl QoderService {
                     key: raw.clone(),
                     label: acc.display,
                     subtitle: raw,
+                    plan_mode: acc.plan_mode,
                     sessions: acc.sessions.len() as u64,
                     metrics: acc.metrics,
                     share_ratio: share,
                     call_share_ratio: call_share,
                     credits: acc.credits,
+                    real_tokens: acc.real_tokens,
+                    estimated_tokens: acc.estimated_tokens,
+                    has_estimated: acc.has_estimated,
                     has_token_usage: acc.has_token_usage,
                     pricing_matched: acc.priced,
                 }
@@ -973,6 +1214,9 @@ impl QoderService {
         Ok(QoderOverviewResponse {
             dir_detected,
             totals,
+            real_tokens,
+            estimated_tokens,
+            has_estimated,
             total_credits,
             token_reported_calls,
             total_sessions: root_sessions.len() as u64,
@@ -992,6 +1236,7 @@ impl QoderService {
         start_date: Option<&str>,
         end_date: Option<&str>,
         pricing: &[ModelPricing],
+        aliases: &[QoderModelAlias],
     ) -> Result<QoderBreakdownResponse, String> {
         let dir_detected = data_dir.is_dir();
         let conn = self.open_cache_db()?;
@@ -999,19 +1244,28 @@ impl QoderService {
 
         struct AggBucket {
             display: String,
+            plan_mode: String,
             metrics: UsageMetrics,
             sessions: HashSet<String>,
             credits: f64,
+            real_tokens: u64,
+            estimated_tokens: u64,
+            has_estimated: bool,
             has_token_usage: bool,
             priced: bool,
         }
 
         let mut totals = UsageMetrics::default();
+        let mut real_tokens = 0_u64;
+        let mut estimated_tokens = 0_u64;
+        let mut has_estimated = false;
         let mut total_credits = 0.0_f64;
         let mut proj_acc: HashMap<String, AggBucket> = HashMap::new();
         let mut model_acc: HashMap<String, AggBucket> = HashMap::new();
 
         for ev in &events {
+            let (resolved_display, resolved_mode) =
+                resolve_qoder_model_identity(&ev.model_raw, aliases);
             let (cost, matched) = estimate_qoder_cost(
                 &ev.model_raw,
                 ev.input_tokens,
@@ -1019,9 +1273,15 @@ impl QoderService {
                 ev.output_tokens,
                 pricing,
             );
-            let priced_ev = matched && ev.has_token_usage;
+            let priced_ev = matched && ev.has_token_usage && !ev.is_estimated;
             let eff_cost = if priced_ev { cost } else { 0.0 };
             total_credits += ev.credits;
+            if ev.has_token_usage && !ev.is_estimated {
+                real_tokens = real_tokens.saturating_add(ev.total_tokens);
+            } else {
+                estimated_tokens = estimated_tokens.saturating_add(ev.total_tokens);
+                has_estimated = true;
+            }
             totals.add_event(
                 ev.input_tokens,
                 ev.cache_read_tokens,
@@ -1034,9 +1294,13 @@ impl QoderService {
                 .entry(ev.project_path.clone())
                 .or_insert_with(|| AggBucket {
                     display: extract_project_short_name(&ev.project_path),
+                    plan_mode: String::new(),
                     metrics: UsageMetrics::default(),
                     sessions: HashSet::new(),
                     credits: 0.0,
+                    real_tokens: 0,
+                    estimated_tokens: 0,
+                    has_estimated: false,
                     has_token_usage: false,
                     priced: false,
                 });
@@ -1049,16 +1313,26 @@ impl QoderService {
             );
             p.sessions.insert(ev.parent_session_id.clone());
             p.credits += ev.credits;
-            p.has_token_usage |= ev.has_token_usage;
+            if ev.has_token_usage && !ev.is_estimated {
+                p.real_tokens = p.real_tokens.saturating_add(ev.total_tokens);
+                p.has_token_usage = true;
+            } else {
+                p.estimated_tokens = p.estimated_tokens.saturating_add(ev.total_tokens);
+                p.has_estimated = true;
+            }
             p.priced |= priced_ev;
 
             let m = model_acc
                 .entry(ev.model_raw.clone())
                 .or_insert_with(|| AggBucket {
-                    display: ev.model_display.clone(),
+                    display: resolved_display.clone(),
+                    plan_mode: resolved_mode.clone(),
                     metrics: UsageMetrics::default(),
                     sessions: HashSet::new(),
                     credits: 0.0,
+                    real_tokens: 0,
+                    estimated_tokens: 0,
+                    has_estimated: false,
                     has_token_usage: false,
                     priced: false,
                 });
@@ -1071,7 +1345,13 @@ impl QoderService {
             );
             m.sessions.insert(ev.parent_session_id.clone());
             m.credits += ev.credits;
-            m.has_token_usage |= ev.has_token_usage;
+            if ev.has_token_usage && !ev.is_estimated {
+                m.real_tokens = m.real_tokens.saturating_add(ev.total_tokens);
+                m.has_token_usage = true;
+            } else {
+                m.estimated_tokens = m.estimated_tokens.saturating_add(ev.total_tokens);
+                m.has_estimated = true;
+            }
             m.priced |= priced_ev;
         }
 
@@ -1083,11 +1363,6 @@ impl QoderService {
             b.metrics
                 .total_tokens
                 .cmp(&a.metrics.total_tokens)
-                .then_with(|| {
-                    b.credits
-                        .partial_cmp(&a.credits)
-                        .unwrap_or(std::cmp::Ordering::Equal)
-                })
                 .then_with(|| b.metrics.calls.cmp(&a.metrics.calls))
         };
 
@@ -1101,11 +1376,15 @@ impl QoderService {
                     label: acc.display,
                     subtitle: path.clone(),
                     key: path,
+                    plan_mode: acc.plan_mode,
                     sessions: acc.sessions.len() as u64,
                     metrics: acc.metrics,
                     share_ratio: share,
                     call_share_ratio: call_share,
                     credits: acc.credits,
+                    real_tokens: acc.real_tokens,
+                    estimated_tokens: acc.estimated_tokens,
+                    has_estimated: acc.has_estimated,
                     has_token_usage: acc.has_token_usage,
                     pricing_matched: acc.priced,
                 }
@@ -1123,11 +1402,15 @@ impl QoderService {
                     key: raw.clone(),
                     label: acc.display,
                     subtitle: raw,
+                    plan_mode: acc.plan_mode,
                     sessions: acc.sessions.len() as u64,
                     metrics: acc.metrics,
                     share_ratio: share,
                     call_share_ratio: call_share,
                     credits: acc.credits,
+                    real_tokens: acc.real_tokens,
+                    estimated_tokens: acc.estimated_tokens,
+                    has_estimated: acc.has_estimated,
                     has_token_usage: acc.has_token_usage,
                     pricing_matched: acc.priced,
                 }
@@ -1138,6 +1421,9 @@ impl QoderService {
         Ok(QoderBreakdownResponse {
             dir_detected,
             totals,
+            real_tokens,
+            estimated_tokens,
+            has_estimated,
             total_credits,
             projects,
             models,
@@ -1152,6 +1438,7 @@ impl QoderService {
         end_date: Option<&str>,
         query: &QoderSessionQuery,
         pricing: &[ModelPricing],
+        aliases: &[QoderModelAlias],
     ) -> Result<QoderSessionsResponse, String> {
         let dir_detected = data_dir.is_dir();
         let conn = self.open_cache_db()?;
@@ -1166,8 +1453,9 @@ impl QoderService {
             metrics: UsageMetrics,
             credits: f64,
             has_token_usage: bool,
+            has_estimated: bool,
             pricing_matched: bool,
-            model_weight: HashMap<String, (u64, u64)>,
+            model_weight: HashMap<String, (u64, u64, String)>,
             subagents: HashMap<String, SubAcc>,
         }
         struct SubAcc {
@@ -1176,8 +1464,9 @@ impl QoderService {
             metrics: UsageMetrics,
             credits: f64,
             has_token_usage: bool,
+            has_estimated: bool,
             pricing_matched: bool,
-            model_weight: HashMap<String, (u64, u64)>,
+            model_weight: HashMap<String, (u64, u64, String)>,
         }
 
         let mut roots: HashMap<String, RootAcc> = HashMap::new();
@@ -1185,6 +1474,8 @@ impl QoderService {
         let mut all_models: HashSet<String> = HashSet::new();
 
         for ev in &events {
+            let (resolved_display, resolved_mode) =
+                resolve_qoder_model_identity(&ev.model_raw, aliases);
             let (cost, matched) = estimate_qoder_cost(
                 &ev.model_raw,
                 ev.input_tokens,
@@ -1192,10 +1483,10 @@ impl QoderService {
                 ev.output_tokens,
                 pricing,
             );
-            let priced_ev = matched && ev.has_token_usage;
+            let priced_ev = matched && ev.has_token_usage && !ev.is_estimated;
             let eff_cost = if priced_ev { cost } else { 0.0 };
             all_projects.insert(ev.project_path.clone());
-            all_models.insert(ev.model_display.clone());
+            all_models.insert(resolved_display.clone());
 
             let root = roots
                 .entry(ev.parent_session_id.clone())
@@ -1207,6 +1498,7 @@ impl QoderService {
                     metrics: UsageMetrics::default(),
                     credits: 0.0,
                     has_token_usage: false,
+                    has_estimated: false,
                     pricing_matched: false,
                     model_weight: HashMap::new(),
                     subagents: HashMap::new(),
@@ -1227,12 +1519,13 @@ impl QoderService {
                 0,
             );
             root.credits += ev.credits;
-            root.has_token_usage |= ev.has_token_usage;
+            root.has_token_usage |= ev.has_token_usage && !ev.is_estimated;
+            root.has_estimated |= ev.is_estimated;
             root.pricing_matched |= priced_ev;
             let mw = root
                 .model_weight
-                .entry(ev.model_display.clone())
-                .or_insert((0, 0));
+                .entry(resolved_display.clone())
+                .or_insert_with(|| (0, 0, resolved_mode.clone()));
             mw.0 += ev.total_tokens;
             mw.1 += 1;
 
@@ -1246,6 +1539,7 @@ impl QoderService {
                         metrics: UsageMetrics::default(),
                         credits: 0.0,
                         has_token_usage: false,
+                        has_estimated: false,
                         pricing_matched: false,
                         model_weight: HashMap::new(),
                     });
@@ -1263,12 +1557,13 @@ impl QoderService {
                     0,
                 );
                 sub.credits += ev.credits;
-                sub.has_token_usage |= ev.has_token_usage;
+                sub.has_token_usage |= ev.has_token_usage && !ev.is_estimated;
+                sub.has_estimated |= ev.is_estimated;
                 sub.pricing_matched |= priced_ev;
                 let smw = sub
                     .model_weight
-                    .entry(ev.model_display.clone())
-                    .or_insert((0, 0));
+                    .entry(resolved_display.clone())
+                    .or_insert_with(|| (0, 0, resolved_mode.clone()));
                 smw.0 += ev.total_tokens;
                 smw.1 += 1;
             }
@@ -1278,13 +1573,13 @@ impl QoderService {
             .into_iter()
             .map(|(sid, mut acc)| {
                 acc.metrics.finalize();
-                let mut model_pairs: Vec<(String, (u64, u64))> =
+                let mut model_pairs: Vec<(String, (u64, u64, String))> =
                     acc.model_weight.into_iter().collect();
-                model_pairs.sort_by(|a, b| b.1.cmp(&a.1));
-                let primary_model = model_pairs
+                model_pairs.sort_by(|a, b| (b.1 .0, b.1 .1).cmp(&(a.1 .0, a.1 .1)));
+                let (primary_model, plan_mode) = model_pairs
                     .first()
-                    .map(|(m, _)| m.clone())
-                    .unwrap_or_else(|| UNKNOWN_MODEL_LABEL.to_string());
+                    .map(|(m, (_, _, mode))| (m.clone(), mode.clone()))
+                    .unwrap_or_else(|| (UNKNOWN_MODEL_LABEL.to_string(), "official".to_string()));
                 let models: Vec<String> = model_pairs.into_iter().map(|(m, _)| m).collect();
 
                 let mut total_size = file_sizes.get(&sid).copied().unwrap_or(0);
@@ -1295,22 +1590,26 @@ impl QoderService {
                         s_acc.metrics.finalize();
                         let sub_sz = file_sizes.get(&sub_id).copied().unwrap_or(0);
                         total_size = total_size.saturating_add(sub_sz);
-                        let sub_primary = s_acc
+                        let (sub_primary, sub_mode) = s_acc
                             .model_weight
                             .into_iter()
-                            .max_by_key(|(_, w)| *w)
-                            .map(|(m, _)| m)
-                            .unwrap_or_else(|| UNKNOWN_MODEL_LABEL.to_string());
+                            .max_by_key(|(_, w)| (w.0, w.1))
+                            .map(|(m, (_, _, mode))| (m, mode))
+                            .unwrap_or_else(|| {
+                                (UNKNOWN_MODEL_LABEL.to_string(), "official".to_string())
+                            });
                         QoderSubagentSummary {
                             short_id: short_id(&sub_id),
                             session_id: sub_id,
                             primary_model: sub_primary,
+                            plan_mode: sub_mode,
                             log_size_bytes: sub_sz,
                             started_at_ms: s_acc.started_at_ms,
                             last_activity_ms: s_acc.last_activity_ms,
                             metrics: s_acc.metrics,
                             credits: s_acc.credits,
                             has_token_usage: s_acc.has_token_usage,
+                            has_estimated: s_acc.has_estimated,
                             pricing_matched: s_acc.pricing_matched,
                         }
                     })
@@ -1324,6 +1623,7 @@ impl QoderService {
                     project_name: extract_project_short_name(&acc.project_path),
                     project_path: acc.project_path,
                     primary_model,
+                    plan_mode,
                     models,
                     started_at_ms: acc.started_at_ms,
                     last_activity_ms: acc.last_activity_ms,
@@ -1331,6 +1631,7 @@ impl QoderService {
                     metrics: acc.metrics,
                     credits: acc.credits,
                     has_token_usage: acc.has_token_usage,
+                    has_estimated: acc.has_estimated,
                     pricing_matched: acc.pricing_matched,
                     subagent_count: subagents.len() as u64,
                     subagents,
@@ -1381,6 +1682,7 @@ impl QoderService {
         &self,
         session_id: &str,
         pricing: &[ModelPricing],
+        aliases: &[QoderModelAlias],
     ) -> Result<QoderSessionDetailResponse, String> {
         let conn = self.open_cache_db()?;
         let mut stmt = conn
@@ -1388,7 +1690,7 @@ impl QoderService {
                 "SELECT event_key, session_id, parent_session_id, is_subagent, project_path,
                         model_raw, model_display, timestamp_ms, local_date,
                         input_tokens, cache_read_tokens, cache_creation_tokens,
-                        output_tokens, total_tokens, credits, has_token_usage, context_usage_ratio
+                        output_tokens, total_tokens, credits, has_token_usage, is_estimated, context_usage_ratio
                  FROM qoder_usage_events
                  WHERE parent_session_id = ?1 OR session_id = ?1
                  ORDER BY timestamp_ms ASC",
@@ -1414,7 +1716,8 @@ impl QoderService {
                     total_tokens: row.get::<_, i64>(13)?.max(0) as u64,
                     credits: row.get::<_, f64>(14).unwrap_or(0.0).max(0.0),
                     has_token_usage: row.get::<_, i64>(15).unwrap_or(0) != 0,
-                    context_usage_ratio: row.get(16)?,
+                    is_estimated: row.get::<_, i64>(16).unwrap_or(0) != 0,
+                    context_usage_ratio: row.get(17)?,
                 })
             })
             .map_err(|e| format!("映射 Qoder 会话详情失败: {e}"))?
@@ -1437,8 +1740,9 @@ impl QoderService {
         let mut metrics = UsageMetrics::default();
         let mut total_credits = 0.0_f64;
         let mut any_token = false;
+        let mut any_estimated = false;
         let mut any_priced = false;
-        let mut model_weight: HashMap<String, (u64, u64)> = HashMap::new();
+        let mut model_weight: HashMap<String, (u64, u64, String)> = HashMap::new();
         let mut events = Vec::with_capacity(rows.len());
 
         let project_path = rows[0].project_path.clone();
@@ -1446,6 +1750,8 @@ impl QoderService {
         let last_activity_ms = rows.last().map(|r| r.timestamp_ms).unwrap_or(0);
 
         for ev in rows {
+            let (resolved_display, resolved_mode) =
+                resolve_qoder_model_identity(&ev.model_raw, aliases);
             let (cost, matched) = estimate_qoder_cost(
                 &ev.model_raw,
                 ev.input_tokens,
@@ -1453,10 +1759,11 @@ impl QoderService {
                 ev.output_tokens,
                 pricing,
             );
-            let priced_ev = matched && ev.has_token_usage;
+            let priced_ev = matched && ev.has_token_usage && !ev.is_estimated;
             let eff_cost = if priced_ev { cost } else { 0.0 };
             any_priced |= priced_ev;
-            any_token |= ev.has_token_usage;
+            any_token |= ev.has_token_usage && !ev.is_estimated;
+            any_estimated |= ev.is_estimated;
             total_credits += ev.credits;
             metrics.add_event(
                 ev.input_tokens,
@@ -1466,8 +1773,8 @@ impl QoderService {
                 0,
             );
             let mw = model_weight
-                .entry(ev.model_display.clone())
-                .or_insert((0, 0));
+                .entry(resolved_display.clone())
+                .or_insert_with(|| (0, 0, resolved_mode.clone()));
             mw.0 += ev.total_tokens;
             mw.1 += 1;
 
@@ -1480,25 +1787,27 @@ impl QoderService {
                 } else {
                     None
                 },
-                model_display: ev.model_display,
+                model_display: resolved_display,
+                plan_mode: resolved_mode,
                 input_tokens: ev.input_tokens,
                 cache_read_tokens: ev.cache_read_tokens,
                 cache_creation_tokens: ev.cache_creation_tokens,
                 output_tokens: ev.output_tokens,
                 total_tokens: ev.total_tokens,
                 credits: ev.credits,
-                has_token_usage: ev.has_token_usage,
+                has_token_usage: ev.has_token_usage && !ev.is_estimated,
+                is_estimated: ev.is_estimated,
                 context_usage_ratio: ev.context_usage_ratio,
                 estimated_cost_usd: eff_cost,
                 pricing_matched: priced_ev,
             });
         }
         metrics.finalize();
-        let primary_model = model_weight
+        let (primary_model, plan_mode) = model_weight
             .into_iter()
-            .max_by_key(|(_, w)| *w)
-            .map(|(m, _)| m)
-            .unwrap_or_else(|| UNKNOWN_MODEL_LABEL.to_string());
+            .max_by_key(|(_, w)| (w.0, w.1))
+            .map(|(m, (_, _, mode))| (m, mode))
+            .unwrap_or_else(|| (UNKNOWN_MODEL_LABEL.to_string(), "official".to_string()));
 
         Ok(QoderSessionDetailResponse {
             short_id: short_id(session_id),
@@ -1506,12 +1815,14 @@ impl QoderService {
             project_name: extract_project_short_name(&project_path),
             project_path,
             primary_model,
+            plan_mode,
             started_at_ms,
             last_activity_ms,
             log_size_bytes: file_size.max(0) as u64,
             metrics,
             credits: total_credits,
             has_token_usage: any_token,
+            has_estimated: any_estimated,
             pricing_matched: any_priced,
             events,
         })
@@ -1526,9 +1837,10 @@ impl QoderService {
         format: &str,
         output_path: &Path,
         pricing: &[ModelPricing],
+        aliases: &[QoderModelAlias],
     ) -> Result<usize, String> {
-        let overview = self.get_overview(data_dir, start_date, end_date, pricing)?;
-        let breakdown = self.get_breakdown(data_dir, start_date, end_date, pricing)?;
+        let overview = self.get_overview(data_dir, start_date, end_date, pricing, aliases)?;
+        let breakdown = self.get_breakdown(data_dir, start_date, end_date, pricing, aliases)?;
         let sessions = self.get_sessions(
             data_dir,
             start_date,
@@ -1539,6 +1851,7 @@ impl QoderService {
                 ..Default::default()
             },
             pricing,
+            aliases,
         )?;
 
         if let Some(parent) = output_path.parent() {

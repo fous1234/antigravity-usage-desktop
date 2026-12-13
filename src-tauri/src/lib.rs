@@ -662,7 +662,7 @@ fn get_qoder_overview(
     start_date: Option<String>,
     end_date: Option<String>,
 ) -> Result<QoderOverviewResponse, String> {
-    let (data_dir, pricing) = {
+    let (data_dir, pricing, aliases) = {
         let cfg = state
             .settings
             .lock()
@@ -670,11 +670,16 @@ fn get_qoder_overview(
         (
             resolve_effective_qoder_data_dir(&cfg),
             cfg.model_pricing.clone(),
+            cfg.qoder_model_aliases.clone(),
         )
     };
-    state
-        .qoder_service
-        .get_overview(&data_dir, start_date.as_deref(), end_date.as_deref(), &pricing)
+    state.qoder_service.get_overview(
+        &data_dir,
+        start_date.as_deref(),
+        end_date.as_deref(),
+        &pricing,
+        &aliases,
+    )
 }
 
 #[tauri::command]
@@ -683,7 +688,7 @@ fn get_qoder_breakdown(
     start_date: Option<String>,
     end_date: Option<String>,
 ) -> Result<QoderBreakdownResponse, String> {
-    let (data_dir, pricing) = {
+    let (data_dir, pricing, aliases) = {
         let cfg = state
             .settings
             .lock()
@@ -691,11 +696,16 @@ fn get_qoder_breakdown(
         (
             resolve_effective_qoder_data_dir(&cfg),
             cfg.model_pricing.clone(),
+            cfg.qoder_model_aliases.clone(),
         )
     };
-    state
-        .qoder_service
-        .get_breakdown(&data_dir, start_date.as_deref(), end_date.as_deref(), &pricing)
+    state.qoder_service.get_breakdown(
+        &data_dir,
+        start_date.as_deref(),
+        end_date.as_deref(),
+        &pricing,
+        &aliases,
+    )
 }
 
 #[tauri::command]
@@ -705,7 +715,7 @@ fn get_qoder_sessions(
     end_date: Option<String>,
     query: Option<QoderSessionQuery>,
 ) -> Result<QoderSessionsResponse, String> {
-    let (data_dir, pricing) = {
+    let (data_dir, pricing, aliases) = {
         let cfg = state
             .settings
             .lock()
@@ -713,6 +723,7 @@ fn get_qoder_sessions(
         (
             resolve_effective_qoder_data_dir(&cfg),
             cfg.model_pricing.clone(),
+            cfg.qoder_model_aliases.clone(),
         )
     };
     let q = query.unwrap_or_default();
@@ -722,6 +733,7 @@ fn get_qoder_sessions(
         end_date.as_deref(),
         &q,
         &pricing,
+        &aliases,
     )
 }
 
@@ -730,16 +742,16 @@ fn get_qoder_session_detail(
     state: State<AppState>,
     session_id: String,
 ) -> Result<QoderSessionDetailResponse, String> {
-    let pricing = {
+    let (pricing, aliases) = {
         let cfg = state
             .settings
             .lock()
             .map_err(|_| "读取设置锁失败".to_string())?;
-        cfg.model_pricing.clone()
+        (cfg.model_pricing.clone(), cfg.qoder_model_aliases.clone())
     };
     state
         .qoder_service
-        .get_session_detail(&session_id, &pricing)
+        .get_session_detail(&session_id, &pricing, &aliases)
 }
 
 #[tauri::command]
@@ -750,7 +762,7 @@ fn export_qoder_report(
     format: String,
     output_path: String,
 ) -> Result<ExportResult, String> {
-    let (data_dir, pricing) = {
+    let (data_dir, pricing, aliases) = {
         let cfg = state
             .settings
             .lock()
@@ -758,6 +770,7 @@ fn export_qoder_report(
         (
             resolve_effective_qoder_data_dir(&cfg),
             cfg.model_pricing.clone(),
+            cfg.qoder_model_aliases.clone(),
         )
     };
     let path = PathBuf::from(output_path.trim());
@@ -768,6 +781,7 @@ fn export_qoder_report(
         &format,
         &path,
         &pricing,
+        &aliases,
     )?;
     Ok(ExportResult {
         path: path.to_string_lossy().to_string(),

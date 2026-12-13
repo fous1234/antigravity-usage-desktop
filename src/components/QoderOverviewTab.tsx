@@ -33,7 +33,15 @@ export function QoderOverviewTab({
   onGoSettings,
 }: Props) {
   const { t } = useI18n();
-  const [trendMode, setTrendMode] = useState<"calls" | "tokens">("calls");
+  const [trendMode, setTrendMode] = useState<"tokens" | "calls">("tokens");
+
+  const modeBadgeLabel = (mode: string) => {
+    if (mode === "tokenplan") return t("qoderModeTokenPlan");
+    if (mode === "free") return t("qoderModeFree");
+    if (mode === "custom") return t("qoderModeCustom");
+    if (mode === "official") return t("qoderModeOfficial");
+    return t("qoderModeUnclassified");
+  };
 
   if (!qoderEnabled) {
     return (
@@ -82,20 +90,43 @@ export function QoderOverviewTab({
       {/* 核心 KPI 网格 */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4">
-          <div className="text-xs text-[var(--fg-muted)]">{t("kpiTotalTokens")}</div>
+          <div className="flex items-center justify-between gap-2 text-xs text-[var(--fg-muted)]">
+            <span>{t("kpiTotalTokens")}</span>
+            {data.hasEstimated && (
+              <span
+                className="px-1.5 py-0.5 rounded-md text-[10px] bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200/70 dark:border-amber-800/60"
+                title={t("qoderEstBreakdownTip", {
+                  real: formatTokens(data.realTokens),
+                  est: formatTokens(data.estimatedTokens),
+                })}
+              >
+                {t("qoderEstBadge")}
+              </span>
+            )}
+          </div>
           <div
             className="text-2xl font-bold tracking-tight mt-1 tabular-nums"
-            title={formatExact(totals.totalTokens)}
+            title={
+              data.hasEstimated
+                ? t("qoderEstBreakdownTip", {
+                    real: formatExact(data.realTokens),
+                    est: formatExact(data.estimatedTokens),
+                  })
+                : formatExact(totals.totalTokens)
+            }
           >
-            {totals.totalTokens > 0 ? formatTokens(totals.totalTokens) : t("qoderTokenUnreported")}
+            {formatTokens(totals.totalTokens)}
           </div>
           <div className="text-[11px] text-[var(--fg-muted)] mt-1.5 tabular-nums">
             {t("kpiTotalTokensSub", {
               calls: totals.calls,
               sessions: data.totalSessions,
             })}
-            {data.tokenReportedCalls < totals.calls && (
-              <> · {t("qoderReportedCallsHint", { reported: data.tokenReportedCalls })}</>
+            {data.hasEstimated && (
+              <>
+                {" "}
+                · {formatTokens(data.realTokens)} + ~{formatTokens(data.estimatedTokens)}
+              </>
             )}
           </div>
         </div>
@@ -188,17 +219,6 @@ export function QoderOverviewTab({
           <div className="inline-flex rounded-full border border-[var(--border)] p-0.5 bg-[var(--surface-muted)] text-[11px]">
             <button
               type="button"
-              onClick={() => setTrendMode("calls")}
-              className={`px-2.5 py-1 rounded-full transition cursor-pointer ${
-                trendMode === "calls"
-                  ? "bg-[var(--surface)] text-[var(--fg)] font-medium shadow-xs"
-                  : "text-[var(--fg-muted)] hover:text-[var(--fg)]"
-              }`}
-            >
-              {t("qoderTrendByCalls")}
-            </button>
-            <button
-              type="button"
               onClick={() => setTrendMode("tokens")}
               className={`px-2.5 py-1 rounded-full transition cursor-pointer ${
                 trendMode === "tokens"
@@ -207,6 +227,17 @@ export function QoderOverviewTab({
               }`}
             >
               {t("qoderTrendByTokens")}
+            </button>
+            <button
+              type="button"
+              onClick={() => setTrendMode("calls")}
+              className={`px-2.5 py-1 rounded-full transition cursor-pointer ${
+                trendMode === "calls"
+                  ? "bg-[var(--surface)] text-[var(--fg)] font-medium shadow-xs"
+                  : "text-[var(--fg-muted)] hover:text-[var(--fg)]"
+              }`}
+            >
+              {t("qoderTrendByCalls")}
             </button>
           </div>
         </div>
@@ -273,31 +304,36 @@ export function QoderOverviewTab({
             <div className="text-xs text-[var(--fg-muted)] py-6 text-center">{t("qoderEmptyRange")}</div>
           ) : (
             <div className="space-y-2.5">
-              {data.topProjects.map((item) => {
-                const barRatio = item.hasTokenUsage ? item.shareRatio : item.callShareRatio;
-                return (
-                  <div key={item.key} className="space-y-1">
-                    <div className="flex items-center justify-between text-xs gap-2">
-                      <span className="font-medium truncate" title={item.subtitle}>
-                        {item.label}
-                      </span>
-                      <span className="tabular-nums text-[var(--fg-muted)] shrink-0">
-                        {item.hasTokenUsage
-                          ? `${formatTokens(item.metrics.totalTokens)} · `
-                          : ""}
-                        {item.credits > 0 ? `${formatCredits(item.credits)} cr · ` : ""}
-                        {t("qoderMetricCalls", { count: item.metrics.calls })}
-                      </span>
-                    </div>
-                    <div className="h-1.5 rounded-full bg-[var(--surface-muted)] overflow-hidden">
-                      <div
-                        className="h-full bg-zinc-900 dark:bg-zinc-100 rounded-full"
-                        style={{ width: `${Math.max(3, barRatio * 100)}%` }}
-                      />
-                    </div>
+              {data.topProjects.map((item) => (
+                <div key={item.key} className="space-y-1">
+                  <div className="flex items-center justify-between text-xs gap-2">
+                    <span className="font-medium truncate" title={item.subtitle}>
+                      {item.label}
+                    </span>
+                    <span
+                      className="tabular-nums text-[var(--fg-muted)] shrink-0"
+                      title={
+                        item.hasEstimated
+                          ? t("qoderEstBreakdownTip", {
+                              real: formatTokens(item.realTokens),
+                              est: formatTokens(item.estimatedTokens),
+                            })
+                          : undefined
+                      }
+                    >
+                      {item.hasEstimated ? "~" : ""}
+                      {formatTokens(item.metrics.totalTokens)} ·{" "}
+                      {(item.shareRatio * 100).toFixed(1)}%
+                    </span>
                   </div>
-                );
-              })}
+                  <div className="h-1.5 rounded-full bg-[var(--surface-muted)] overflow-hidden">
+                    <div
+                      className="h-full bg-zinc-900 dark:bg-zinc-100 rounded-full"
+                      style={{ width: `${Math.max(3, item.shareRatio * 100)}%` }}
+                    />
+                  </div>
+                </div>
+              ))}
             </div>
           )}
         </div>
@@ -311,31 +347,41 @@ export function QoderOverviewTab({
             <div className="text-xs text-[var(--fg-muted)] py-6 text-center">{t("qoderEmptyRange")}</div>
           ) : (
             <div className="space-y-2.5">
-              {data.topModels.map((item) => {
-                const barRatio = item.hasTokenUsage ? item.shareRatio : item.callShareRatio;
-                return (
-                  <div key={item.key} className="space-y-1">
-                    <div className="flex items-center justify-between text-xs gap-2">
+              {data.topModels.map((item) => (
+                <div key={item.key} className="space-y-1">
+                  <div className="flex items-center justify-between text-xs gap-2">
+                    <div className="flex items-center gap-1.5 min-w-0">
                       <span className="font-mono truncate" title={item.subtitle}>
                         {item.label}
                       </span>
-                      <span className="tabular-nums text-[var(--fg-muted)] shrink-0">
-                        {item.hasTokenUsage
-                          ? `${formatTokens(item.metrics.totalTokens)} · `
-                          : ""}
-                        {item.credits > 0 ? `${formatCredits(item.credits)} cr · ` : ""}
-                        {t("qoderMetricCalls", { count: item.metrics.calls })}
+                      <span className="px-1.5 py-0.5 rounded text-[10px] bg-[var(--surface-muted)] text-[var(--fg-muted)] shrink-0">
+                        {modeBadgeLabel(item.planMode)}
                       </span>
                     </div>
-                    <div className="h-1.5 rounded-full bg-[var(--surface-muted)] overflow-hidden">
-                      <div
-                        className="h-full bg-emerald-500 rounded-full"
-                        style={{ width: `${Math.max(3, barRatio * 100)}%` }}
-                      />
-                    </div>
+                    <span
+                      className="tabular-nums text-[var(--fg-muted)] shrink-0"
+                      title={
+                        item.hasEstimated
+                          ? t("qoderEstBreakdownTip", {
+                              real: formatTokens(item.realTokens),
+                              est: formatTokens(item.estimatedTokens),
+                            })
+                          : undefined
+                      }
+                    >
+                      {item.hasEstimated ? "~" : ""}
+                      {formatTokens(item.metrics.totalTokens)} ·{" "}
+                      {(item.shareRatio * 100).toFixed(1)}%
+                    </span>
                   </div>
-                );
-              })}
+                  <div className="h-1.5 rounded-full bg-[var(--surface-muted)] overflow-hidden">
+                    <div
+                      className="h-full bg-emerald-500 rounded-full"
+                      style={{ width: `${Math.max(3, item.shareRatio * 100)}%` }}
+                    />
+                  </div>
+                </div>
+              ))}
             </div>
           )}
         </div>

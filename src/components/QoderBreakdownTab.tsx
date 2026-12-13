@@ -38,8 +38,16 @@ export function QoderBreakdownTab({
 }: Props) {
   const { t } = useI18n();
   const [mode, setMode] = useState<"projects" | "models">("projects");
-  const [sortField, setSortField] = useState<"calls" | "tokens" | "credits" | "cache" | "cost">("calls");
+  const [sortField, setSortField] = useState<"calls" | "tokens" | "credits" | "cache" | "cost">("tokens");
   const [sortDesc, setSortDesc] = useState(true);
+
+  const modeBadgeLabel = (m: string) => {
+    if (m === "tokenplan") return t("qoderModeTokenPlan");
+    if (m === "free") return t("qoderModeFree");
+    if (m === "custom") return t("qoderModeCustom");
+    if (m === "official") return t("qoderModeOfficial");
+    return t("qoderModeUnclassified");
+  };
 
   const items = useMemo<QoderBreakdownItem[]>(() => {
     const raw = mode === "projects" ? data?.projects ?? [] : data?.models ?? [];
@@ -85,11 +93,12 @@ export function QoderBreakdownTab({
     }
   };
 
-  // 环形图默认按调用次数展示（覆盖全部模型，避免未上报 Token 的官方模型在环形图中消失）
+  // 环形图按总 Token（真实 + 本地估算）展示全部模型/项目
   const pieData = items.slice(0, 8).map((item) => ({
     name: item.label,
-    value: item.metrics.calls,
-    shareRatio: item.callShareRatio,
+    value: item.metrics.totalTokens,
+    shareRatio: item.shareRatio,
+    hasEstimated: item.hasEstimated,
   }));
 
   return (
@@ -179,7 +188,8 @@ export function QoderBreakdownTab({
                   </div>
                   <div className="flex items-center gap-3 tabular-nums shrink-0">
                     <span className="font-medium">
-                      {t("qoderMetricCalls", { count: entry.value })}
+                      {entry.hasEstimated ? "~" : ""}
+                      {formatTokens(entry.value)}
                     </span>
                     <span className="text-[var(--fg-muted)] w-12 text-right">
                       {(entry.shareRatio * 100).toFixed(1)}%
@@ -199,6 +209,9 @@ export function QoderBreakdownTab({
                     <th className="text-left font-medium px-4 py-3">
                       {mode === "projects" ? t("qoderTabProjects") : t("qoderTabModels")}
                     </th>
+                    {mode === "models" && (
+                      <th className="text-left font-medium px-3 py-3">{t("qoderModeCol")}</th>
+                    )}
                     <th className="text-right font-medium px-3 py-3 cursor-pointer" onClick={() => toggleSort("calls")}>
                       {t("colCalls")}
                     </th>
@@ -234,20 +247,29 @@ export function QoderBreakdownTab({
                           </div>
                         )}
                       </td>
+                      {mode === "models" && (
+                        <td className="px-3 py-3">
+                          <span className="inline-flex px-2 py-0.5 rounded-full text-[11px] bg-[var(--surface-muted)] text-[var(--fg-muted)] whitespace-nowrap">
+                            {modeBadgeLabel(item.planMode)}
+                          </span>
+                        </td>
+                      )}
                       <td className="text-right px-3 py-3 tabular-nums font-medium">{item.metrics.calls}</td>
                       <td
                         className="text-right px-3 py-3 tabular-nums font-semibold"
                         title={
-                          item.hasTokenUsage
-                            ? formatExact(item.metrics.totalTokens)
-                            : t("qoderTokenUnreportedTip")
+                          item.hasEstimated
+                            ? t("qoderEstBreakdownTip", {
+                                real: formatExact(item.realTokens),
+                                est: formatExact(item.estimatedTokens),
+                              })
+                            : formatExact(item.metrics.totalTokens)
                         }
                       >
-                        {item.hasTokenUsage ? (
-                          formatTokens(item.metrics.totalTokens)
-                        ) : (
-                          <span className="text-[11px] font-normal text-[var(--fg-muted)]">
-                            {t("qoderTokenUnreported")}
+                        <span>{formatTokens(item.metrics.totalTokens)}</span>
+                        {item.hasEstimated && (
+                          <span className="ml-1 px-1 py-0.5 rounded text-[10px] font-normal bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300">
+                            {t("qoderEstBadge")}
                           </span>
                         )}
                       </td>
@@ -255,13 +277,13 @@ export function QoderBreakdownTab({
                         {formatCredits(item.credits)}
                       </td>
                       <td className="text-right px-3 py-3 tabular-nums text-sky-600 dark:text-sky-400">
-                        {item.hasTokenUsage ? formatTokens(item.metrics.inputTokens) : "--"}
+                        {formatTokens(item.metrics.inputTokens)}
                       </td>
                       <td className="text-right px-3 py-3 tabular-nums text-emerald-600 dark:text-emerald-400">
                         {item.hasTokenUsage ? formatTokens(item.metrics.cacheReadTokens) : "--"}
                       </td>
                       <td className="text-right px-3 py-3 tabular-nums text-violet-600 dark:text-violet-400">
-                        {item.hasTokenUsage ? formatTokens(item.metrics.outputTokens) : "--"}
+                        {formatTokens(item.metrics.outputTokens)}
                       </td>
                       <td className="text-right px-3 py-3 tabular-nums">
                         {item.hasTokenUsage ? formatPercent(item.metrics.cacheHitRate) : "--"}
