@@ -538,6 +538,56 @@ fn export_csv_with_bom_escaping_and_markdown_report() {
 }
 
 #[test]
+fn v03_settings_backward_compat_and_tray_tooltip_formatting() {
+    use antigravity_usage_desktop_lib::budget_export::format_tray_tooltip;
+    use antigravity_usage_desktop_lib::models::{AppSettings, BudgetPeriodStatus};
+
+    // 模拟 v0.2.0 持久化设置（不含 launchAtLogin / startMinimized）
+    let v02_json = r#"{
+        "customDataDir": null,
+        "theme": "dark",
+        "language": "en-US",
+        "showEstimatedCost": false,
+        "closeToTray": true,
+        "autoWatchEnabled": true,
+        "modelPricing": []
+    }"#;
+    let parsed: AppSettings = serde_json::from_str(v02_json).unwrap();
+    assert!(!parsed.launch_at_login, "旧版设置反序列化后开机自启应默认关闭");
+    assert!(parsed.start_minimized, "旧版设置反序列化后自启静默最小化应默认开启");
+
+    // 托盘悬浮摘要：中文 + 显示费用 + 日预算正常进度
+    let daily_warn = BudgetPeriodStatus {
+        enabled: true,
+        metric: "tokens".to_string(),
+        limit: 2_000_000.0,
+        used: 1_250_000.0,
+        ratio: 0.625,
+        level: "normal".to_string(),
+        period_key: "2026-12-13".to_string(),
+    };
+    let zh_tip = format_tray_tooltip(1_250_000, 2.4, true, &daily_warn, "zh-CN");
+    assert!(zh_tip.contains("今日: 1.25M Token"));
+    assert!(zh_tip.contains("$2.40"));
+    assert!(zh_tip.contains("日预算 63%"));
+
+    // 托盘悬浮摘要：英文 + 隐藏费用 + 日预算超限
+    let daily_exceeded = BudgetPeriodStatus {
+        enabled: true,
+        metric: "cost".to_string(),
+        limit: 5.0,
+        used: 6.0,
+        ratio: 1.2,
+        level: "exceeded".to_string(),
+        period_key: "2026-12-13".to_string(),
+    };
+    let en_tip = format_tray_tooltip(520_000, 6.0, false, &daily_exceeded, "en-US");
+    assert!(en_tip.contains("Today: 520.0K tokens"));
+    assert!(!en_tip.contains("$6.00"), "隐藏费用时不应显示金额");
+    assert!(en_tip.contains("Daily budget 120% Exceeded"));
+}
+
+#[test]
 #[ignore = "仅用于本机真实 Antigravity 数据只读联调验收"]
 fn real_local_antigravity_smoke_test() {
     let data_dir = antigravity_usage_desktop_lib::settings::default_antigravity_data_dir();

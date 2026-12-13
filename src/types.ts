@@ -53,6 +53,8 @@ export interface AppSettings {
   showEstimatedCost: boolean;
   closeToTray: boolean;
   autoWatchEnabled: boolean;
+  launchAtLogin: boolean;
+  startMinimized: boolean;
   budget: BudgetSettings;
   modelPricing: ModelPricing[];
 }

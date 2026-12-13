@@ -301,6 +301,49 @@ export function SettingsTab({
             className="w-4 h-4 accent-indigo-600 cursor-pointer"
           />
         </div>
+
+        <div className="flex items-center justify-between gap-4 pt-3 border-t border-slate-100 dark:border-slate-800">
+          <div>
+            <div className="text-sm text-slate-800 dark:text-slate-200">
+              {t("prefLaunchAtLogin")}
+            </div>
+            <div className="text-xs text-slate-500">
+              {t("prefLaunchAtLoginDesc")}
+            </div>
+          </div>
+          <input
+            type="checkbox"
+            checked={draft.launchAtLogin}
+            onChange={(e) =>
+              setDraft({ ...draft, launchAtLogin: e.target.checked })
+            }
+            className="w-4 h-4 accent-indigo-600 cursor-pointer"
+          />
+        </div>
+
+        <div
+          className={`flex items-center justify-between gap-4 pt-3 border-t border-slate-100 dark:border-slate-800 ${
+            draft.launchAtLogin ? "" : "opacity-55"
+          }`}
+        >
+          <div>
+            <div className="text-sm text-slate-800 dark:text-slate-200">
+              {t("prefStartMinimized")}
+            </div>
+            <div className="text-xs text-slate-500">
+              {t("prefStartMinimizedDesc")}
+            </div>
+          </div>
+          <input
+            type="checkbox"
+            checked={draft.startMinimized}
+            disabled={!draft.launchAtLogin}
+            onChange={(e) =>
+              setDraft({ ...draft, startMinimized: e.target.checked })
+            }
+            className="w-4 h-4 accent-indigo-600 cursor-pointer disabled:cursor-not-allowed"
+          />
+        </div>
       </div>
 
       {/* 本地预算软上限提醒 */}

@@ -5,7 +5,8 @@ pub mod settings;
 pub mod watcher;
 
 use crate::budget_export::{
-    check_and_record_budget_alerts, evaluate_budget_now, export_report_to_path,
+    build_tray_tooltip_now, check_and_record_budget_alerts, evaluate_budget_now,
+    export_report_to_path,
 };
 use crate::models::{
     AppSettings, BudgetStatusResponse, ExportResult, ModelUsage, OverviewResponse, ProjectUsage,
@@ -24,10 +25,14 @@ use std::time::Duration;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_notification::NotificationExt;
 
 /// 防抖延迟（合并模型流式写入期间的高频文件事件）
 const WATCH_DEBOUNCE_MS: u64 = 1500;
+/// 开机自启静默启动标识参数
+const AUTOSTART_ARG: &str = "--autostart";
 
 /// 应用全局共享状态
 pub struct AppState {
@@ -47,6 +52,34 @@ fn show_main_window(app: &AppHandle) {
         let _ = window.set_focus();
     }
 }
+
+/// 刷新系统托盘悬浮今日摘要文案
+fn refresh_tray_tooltip(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let cfg = match state.settings.lock() {
+        Ok(g) => g.clone(),
+        Err(_) => return,
+    };
+    let tooltip = build_tray_tooltip_now(&state.service, &cfg);
+    if let Some(tray) = app.tray_by_id("main-tray") {
+        let _ = tray.set_tooltip(Some(&tooltip));
+    }
+}
+
+/// 将开机自启配置同步到操作系统启动项
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn sync_autostart_state(app: &AppHandle, enabled: bool) {
+    let autolaunch = app.autolaunch();
+    let current = autolaunch.is_enabled().unwrap_or(false);
+    if enabled && !current {
+        let _ = autolaunch.enable();
+    } else if !enabled && current {
+        let _ = autolaunch.disable();
+    }
+}
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+fn sync_autostart_state(_app: &AppHandle, _enabled: bool) {}
 
 /// 同步完成后检查预算上限并按周期去重发送系统桌面通知
 fn maybe_notify_budget(app: &AppHandle) {
@@ -89,6 +122,7 @@ fn run_sync_and_emit(app: &AppHandle, force_rebuild: bool) -> Result<SyncSummary
     let summary = state.service.sync(&data_dir, force_rebuild)?;
     let _ = app.emit("usage-synced", &summary);
     drop(_sync_guard);
+    refresh_tray_tooltip(app);
     maybe_notify_budget(app);
     Ok(summary)
 }
@@ -210,6 +244,7 @@ fn scan_and_sync(
         .sync(&data_dir, force_rebuild.unwrap_or(false))?;
     let _ = app.emit("usage-synced", &summary);
     drop(_sync_guard);
+    refresh_tray_tooltip(&app);
     maybe_notify_budget(&app);
     Ok(summary)
 }
@@ -353,7 +388,7 @@ fn save_settings(
         new_settings.model_pricing = default_model_pricing();
     }
     persist_settings(&state.app_data_dir, &new_settings)?;
-    let (watcher_needs_reload, lang_changed) = {
+    let (watcher_needs_reload, lang_changed, autostart_changed) = {
         let mut guard = state
             .settings
             .lock()
@@ -361,11 +396,15 @@ fn save_settings(
         let watcher_changed = guard.custom_data_dir != new_settings.custom_data_dir
             || guard.auto_watch_enabled != new_settings.auto_watch_enabled;
         let lang_changed = guard.language != new_settings.language;
+        let autostart_changed = guard.launch_at_login != new_settings.launch_at_login;
         *guard = new_settings.clone();
-        (watcher_changed, lang_changed)
+        (watcher_changed, lang_changed, autostart_changed)
     };
     if watcher_needs_reload {
         reload_watcher(&app);
+    }
+    if autostart_changed {
+        sync_autostart_state(&app, new_settings.launch_at_login);
     }
     if lang_changed {
         if let Some(tray) = app.tray_by_id("main-tray") {
@@ -374,6 +413,7 @@ fn save_settings(
             }
         }
     }
+    refresh_tray_tooltip(&app);
     Ok(build_settings_response(new_settings))
 }
 
@@ -384,7 +424,21 @@ fn reset_default_pricing() -> Vec<crate::models::ModelPricing> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        builder = builder
+            .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+                show_main_window(app);
+            }))
+            .plugin(tauri_plugin_autostart::init(
+                MacosLauncher::LaunchAgent,
+                Some(vec![AUTOSTART_ARG]),
+            ));
+    }
+
+    builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
@@ -395,6 +449,8 @@ pub fn run() {
             let cache_db_path = app_data_dir.join("usage_cache.db");
             let initial_settings = load_settings(&app_data_dir);
             let initial_lang = initial_settings.language.clone();
+            let launch_at_login = initial_settings.launch_at_login;
+            let start_minimized = initial_settings.start_minimized;
 
             app.manage(AppState {
                 app_data_dir,
@@ -406,7 +462,17 @@ pub fn run() {
             });
 
             setup_tray(app, &initial_lang)?;
+            sync_autostart_state(app.handle(), launch_at_login);
+            refresh_tray_tooltip(app.handle());
             reload_watcher(app.handle());
+
+            // 开机自启且开启静默最小化时，隐藏主窗口仅常驻托盘
+            let launched_by_autostart = std::env::args().any(|arg| arg == AUTOSTART_ARG);
+            if launched_by_autostart && start_minimized {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.hide();
+                }
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
