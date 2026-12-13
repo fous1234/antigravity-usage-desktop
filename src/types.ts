@@ -137,8 +137,12 @@ export interface ExportResult {
 
 export type AppLanguage = "zh-CN" | "en-US";
 
+export type AgentSource = "antigravity" | "qoder";
+
 export interface AppSettings {
   customDataDir: string | null;
+  qoderDataDir: string | null;
+  qoderEnabled: boolean;
   theme: "system" | "light" | "dark" | string;
   language: AppLanguage | string;
   showEstimatedCost: boolean;
@@ -158,6 +162,9 @@ export interface SettingsResponse {
   effectiveDataDir: string;
   dataDirValid: boolean;
   hasMetadataDb: boolean;
+  defaultQoderDataDir: string;
+  effectiveQoderDataDir: string;
+  qoderDirValid: boolean;
 }
 
 export interface SyncSummary {
@@ -319,6 +326,122 @@ export interface BillingSummaryResponse {
 export type DatePreset = "today" | "7d" | "14d" | "30d" | "all" | "custom";
 export type Granularity = "day" | "week" | "month";
 
+export interface QoderSyncSummary {
+  dirDetected: boolean;
+  totalFiles: number;
+  parsedFiles: number;
+  skippedFiles: number;
+  removedFiles: number;
+  skippedBadLines: number;
+  totalEvents: number;
+  elapsedMs: number;
+  dataDir: string;
+}
+
+export interface QoderBreakdownItem {
+  key: string;
+  label: string;
+  subtitle: string;
+  sessions: number;
+  metrics: UsageMetrics;
+  shareRatio: number;
+  pricingMatched: boolean;
+}
+
+export interface QoderOverviewResponse {
+  dirDetected: boolean;
+  totals: UsageMetrics;
+  totalSessions: number;
+  subagentSessions: number;
+  activeDays: number;
+  pricingMatched: boolean;
+  dailySeries: TrendPoint[];
+  topProjects: QoderBreakdownItem[];
+  topModels: QoderBreakdownItem[];
+}
+
+export interface QoderBreakdownResponse {
+  dirDetected: boolean;
+  totals: UsageMetrics;
+  projects: QoderBreakdownItem[];
+  models: QoderBreakdownItem[];
+}
+
+export interface QoderSubagentSummary {
+  sessionId: string;
+  shortId: string;
+  primaryModel: string;
+  logSizeBytes: number;
+  startedAtMs: number;
+  lastActivityMs: number;
+  metrics: UsageMetrics;
+  pricingMatched: boolean;
+}
+
+export interface QoderSessionRow {
+  sessionId: string;
+  shortId: string;
+  localDate: string;
+  projectName: string;
+  projectPath: string;
+  primaryModel: string;
+  models: string[];
+  startedAtMs: number;
+  lastActivityMs: number;
+  logSizeBytes: number;
+  metrics: UsageMetrics;
+  pricingMatched: boolean;
+  subagentCount: number;
+  subagents: QoderSubagentSummary[];
+}
+
+export interface QoderSessionQuery {
+  project?: string | null;
+  model?: string | null;
+  page?: number;
+  pageSize?: number;
+}
+
+export interface QoderSessionsResponse {
+  dirDetected: boolean;
+  total: number;
+  page: number;
+  pageSize: number;
+  items: QoderSessionRow[];
+  availableProjects: string[];
+  availableModels: string[];
+}
+
+export interface QoderSessionCallEvent {
+  eventKey: string;
+  timestampMs: number;
+  isSubagent: boolean;
+  subagentShortId: string | null;
+  modelDisplay: string;
+  inputTokens: number;
+  cacheReadTokens: number;
+  cacheCreationTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  contextUsageRatio: number | null;
+  estimatedCostUsd: number;
+  pricingMatched: boolean;
+}
+
+export interface QoderSessionDetailResponse {
+  sessionId: string;
+  shortId: string;
+  projectName: string;
+  projectPath: string;
+  primaryModel: string;
+  startedAtMs: number;
+  lastActivityMs: number;
+  logSizeBytes: number;
+  metrics: UsageMetrics;
+  pricingMatched: boolean;
+  events: QoderSessionCallEvent[];
+}
+
 /** 后端 Tauri Command 强类型封装 */
 export const api = {
   scanAndSync: (forceRebuild = false) =>
@@ -403,6 +526,44 @@ export const api = {
       format,
       outputPath,
       lang,
+    }),
+  refreshQoderUsage: (forceRebuild = false) =>
+    invoke<QoderSyncSummary>("refresh_qoder_usage", { forceRebuild }),
+  getQoderOverview: (startDate: string | null, endDate: string | null) =>
+    invoke<QoderOverviewResponse>("get_qoder_overview", {
+      startDate,
+      endDate,
+    }),
+  getQoderBreakdown: (startDate: string | null, endDate: string | null) =>
+    invoke<QoderBreakdownResponse>("get_qoder_breakdown", {
+      startDate,
+      endDate,
+    }),
+  getQoderSessions: (
+    startDate: string | null,
+    endDate: string | null,
+    query?: QoderSessionQuery,
+  ) =>
+    invoke<QoderSessionsResponse>("get_qoder_sessions", {
+      startDate,
+      endDate,
+      query: query ?? null,
+    }),
+  getQoderSessionDetail: (sessionId: string) =>
+    invoke<QoderSessionDetailResponse>("get_qoder_session_detail", {
+      sessionId,
+    }),
+  exportQoderReport: (
+    startDate: string | null,
+    endDate: string | null,
+    format: "json" | "csv",
+    outputPath: string,
+  ) =>
+    invoke<ExportResult>("export_qoder_report", {
+      startDate,
+      endDate,
+      format,
+      outputPath,
     }),
 };
 

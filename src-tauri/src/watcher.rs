@@ -19,6 +19,14 @@ pub fn is_relevant_path(path: &Path) -> bool {
     )
 }
 
+/// 判断文件变更事件是否与 Qoder 用量日志（*.jsonl）相关
+pub fn is_qoder_relevant_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| ext.eq_ignore_ascii_case("jsonl"))
+        .unwrap_or(false)
+}
+
 /// 带防抖合并的本地文件系统监听器
 ///
 /// 仅以只读方式订阅目录变更事件；在防抖时间窗口内合并多次连续写入，
@@ -30,9 +38,23 @@ pub struct DebouncedWatcher {
 }
 
 impl DebouncedWatcher {
-    /// 启动对指定目录的递归监听
+    /// 启动对指定目录的递归监听（默认匹配 Antigravity 日志与元数据）
     pub fn start<F>(watch_dir: PathBuf, debounce: Duration, on_trigger: F) -> Result<Self, String>
     where
+        F: Fn() + Send + Sync + 'static,
+    {
+        Self::start_with_filter(watch_dir, debounce, is_relevant_path, on_trigger)
+    }
+
+    /// 启动带自定义路径过滤器的递归目录监听（供 Antigravity 与 Qoder 共用）
+    pub fn start_with_filter<P, F>(
+        watch_dir: PathBuf,
+        debounce: Duration,
+        path_filter: P,
+        on_trigger: F,
+    ) -> Result<Self, String>
+    where
+        P: Fn(&Path) -> bool + Send + Sync + 'static,
         F: Fn() + Send + Sync + 'static,
     {
         if !watch_dir.exists() {
@@ -58,7 +80,7 @@ impl DebouncedWatcher {
             if !kind_match {
                 return;
             }
-            if event.paths.iter().any(|p| is_relevant_path(p)) {
+            if event.paths.iter().any(|p| path_filter(p)) {
                 let _ = tx.send(());
             }
         })

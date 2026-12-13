@@ -1,5 +1,6 @@
 pub mod budget_export;
 pub mod models;
+pub mod qoder_service;
 pub mod service;
 pub mod settings;
 pub mod watcher;
@@ -10,15 +11,18 @@ use crate::budget_export::{
 };
 use crate::models::{
     AppSettings, BillingSummaryResponse, BudgetStatusResponse, ExportResult, ModelUsage,
-    OverviewResponse, ProjectDetailResponse, ProjectUsage, QuotaSummaryResponse,
-    SessionDetailResponse, SessionRow, SettingsResponse, SyncSummary,
+    OverviewResponse, ProjectDetailResponse, ProjectUsage, QoderBreakdownResponse,
+    QoderOverviewResponse, QoderSessionDetailResponse, QoderSessionQuery, QoderSessionsResponse,
+    QoderSyncSummary, QuotaSummaryResponse, SessionDetailResponse, SessionRow, SettingsResponse,
+    SyncSummary,
 };
+use crate::qoder_service::QoderService;
 use crate::service::{validate_session_log_path, UsageService};
 use crate::settings::{
     build_settings_response, default_model_pricing, load_settings, resolve_effective_data_dir,
-    save_settings as persist_settings,
+    resolve_effective_qoder_data_dir, save_settings as persist_settings,
 };
-use crate::watcher::DebouncedWatcher;
+use crate::watcher::{is_qoder_relevant_path, DebouncedWatcher};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -39,9 +43,12 @@ const AUTOSTART_ARG: &str = "--autostart";
 pub struct AppState {
     pub app_data_dir: PathBuf,
     pub service: UsageService,
+    pub qoder_service: QoderService,
     pub settings: Mutex<AppSettings>,
     pub watcher: Mutex<Option<DebouncedWatcher>>,
+    pub qoder_watcher: Mutex<Option<DebouncedWatcher>>,
     pub sync_lock: Mutex<()>,
+    pub qoder_sync_lock: Mutex<()>,
     pub is_quitting: AtomicBool,
 }
 
@@ -126,6 +133,74 @@ fn run_sync_and_emit(app: &AppHandle, force_rebuild: bool) -> Result<SyncSummary
     refresh_tray_tooltip(app);
     maybe_notify_budget(app);
     Ok(summary)
+}
+
+/// 执行一次带并发保护的 Qoder 增量扫描并向前端推送同步完成事件
+fn run_qoder_sync_and_emit(app: &AppHandle, force_rebuild: bool) -> Result<QoderSyncSummary, String> {
+    let state = app.state::<AppState>();
+    let _sync_guard = state
+        .qoder_sync_lock
+        .lock()
+        .map_err(|_| "获取 Qoder 同步锁失败".to_string())?;
+    let (enabled, data_dir) = {
+        let cfg = state
+            .settings
+            .lock()
+            .map_err(|_| "读取设置锁失败".to_string())?;
+        (cfg.qoder_enabled, resolve_effective_qoder_data_dir(&cfg))
+    };
+    if !enabled {
+        return Ok(QoderSyncSummary {
+            dir_detected: data_dir.is_dir(),
+            total_files: 0,
+            parsed_files: 0,
+            skipped_files: 0,
+            removed_files: 0,
+            skipped_bad_lines: 0,
+            total_events: 0,
+            elapsed_ms: 0,
+            data_dir: data_dir.to_string_lossy().to_string(),
+        });
+    }
+    let summary = state.qoder_service.sync_qoder_dir(&data_dir, force_rebuild)?;
+    let _ = app.emit("qoder-usage-synced", &summary);
+    Ok(summary)
+}
+
+/// 根据当前设置启动、重启或停止 Qoder 后台文件实时监听器
+fn reload_qoder_watcher(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let (enabled, data_dir) = {
+        let Ok(cfg) = state.settings.lock() else {
+            return;
+        };
+        (
+            cfg.auto_watch_enabled && cfg.qoder_enabled,
+            resolve_effective_qoder_data_dir(&cfg),
+        )
+    };
+
+    if let Ok(mut guard) = state.qoder_watcher.lock() {
+        *guard = None;
+    }
+
+    if !enabled || !data_dir.is_dir() {
+        return;
+    }
+
+    let app_handle = app.clone();
+    if let Ok(new_watcher) = DebouncedWatcher::start_with_filter(
+        data_dir,
+        Duration::from_millis(WATCH_DEBOUNCE_MS),
+        is_qoder_relevant_path,
+        move || {
+            let _ = run_qoder_sync_and_emit(&app_handle, false);
+        },
+    ) {
+        if let Ok(mut guard) = state.qoder_watcher.lock() {
+            *guard = Some(new_watcher);
+        }
+    }
 }
 
 /// 根据当前设置启动、重启或停止后台文件实时监听器
@@ -524,20 +599,31 @@ fn save_settings(
         new_settings.model_pricing = default_model_pricing();
     }
     persist_settings(&state.app_data_dir, &new_settings)?;
-    let (watcher_needs_reload, lang_changed, autostart_changed) = {
+    let (watcher_needs_reload, qoder_watcher_needs_reload, lang_changed, autostart_changed) = {
         let mut guard = state
             .settings
             .lock()
             .map_err(|_| "更新设置锁失败".to_string())?;
         let watcher_changed = guard.custom_data_dir != new_settings.custom_data_dir
             || guard.auto_watch_enabled != new_settings.auto_watch_enabled;
+        let qoder_watcher_changed = guard.qoder_data_dir != new_settings.qoder_data_dir
+            || guard.qoder_enabled != new_settings.qoder_enabled
+            || guard.auto_watch_enabled != new_settings.auto_watch_enabled;
         let lang_changed = guard.language != new_settings.language;
         let autostart_changed = guard.launch_at_login != new_settings.launch_at_login;
         *guard = new_settings.clone();
-        (watcher_changed, lang_changed, autostart_changed)
+        (
+            watcher_changed,
+            qoder_watcher_changed,
+            lang_changed,
+            autostart_changed,
+        )
     };
     if watcher_needs_reload {
         reload_watcher(&app);
+    }
+    if qoder_watcher_needs_reload {
+        reload_qoder_watcher(&app);
     }
     if autostart_changed {
         sync_autostart_state(&app, new_settings.launch_at_login);
@@ -556,6 +642,138 @@ fn save_settings(
 #[tauri::command]
 fn reset_default_pricing() -> Vec<crate::models::ModelPricing> {
     default_model_pricing()
+}
+
+// ============================================================
+// Qoder 独立 Tauri Commands
+// ============================================================
+
+#[tauri::command]
+fn refresh_qoder_usage(
+    app: AppHandle,
+    force_rebuild: Option<bool>,
+) -> Result<QoderSyncSummary, String> {
+    run_qoder_sync_and_emit(&app, force_rebuild.unwrap_or(false))
+}
+
+#[tauri::command]
+fn get_qoder_overview(
+    state: State<AppState>,
+    start_date: Option<String>,
+    end_date: Option<String>,
+) -> Result<QoderOverviewResponse, String> {
+    let (data_dir, pricing) = {
+        let cfg = state
+            .settings
+            .lock()
+            .map_err(|_| "读取设置锁失败".to_string())?;
+        (
+            resolve_effective_qoder_data_dir(&cfg),
+            cfg.model_pricing.clone(),
+        )
+    };
+    state
+        .qoder_service
+        .get_overview(&data_dir, start_date.as_deref(), end_date.as_deref(), &pricing)
+}
+
+#[tauri::command]
+fn get_qoder_breakdown(
+    state: State<AppState>,
+    start_date: Option<String>,
+    end_date: Option<String>,
+) -> Result<QoderBreakdownResponse, String> {
+    let (data_dir, pricing) = {
+        let cfg = state
+            .settings
+            .lock()
+            .map_err(|_| "读取设置锁失败".to_string())?;
+        (
+            resolve_effective_qoder_data_dir(&cfg),
+            cfg.model_pricing.clone(),
+        )
+    };
+    state
+        .qoder_service
+        .get_breakdown(&data_dir, start_date.as_deref(), end_date.as_deref(), &pricing)
+}
+
+#[tauri::command]
+fn get_qoder_sessions(
+    state: State<AppState>,
+    start_date: Option<String>,
+    end_date: Option<String>,
+    query: Option<QoderSessionQuery>,
+) -> Result<QoderSessionsResponse, String> {
+    let (data_dir, pricing) = {
+        let cfg = state
+            .settings
+            .lock()
+            .map_err(|_| "读取设置锁失败".to_string())?;
+        (
+            resolve_effective_qoder_data_dir(&cfg),
+            cfg.model_pricing.clone(),
+        )
+    };
+    let q = query.unwrap_or_default();
+    state.qoder_service.get_sessions(
+        &data_dir,
+        start_date.as_deref(),
+        end_date.as_deref(),
+        &q,
+        &pricing,
+    )
+}
+
+#[tauri::command]
+fn get_qoder_session_detail(
+    state: State<AppState>,
+    session_id: String,
+) -> Result<QoderSessionDetailResponse, String> {
+    let pricing = {
+        let cfg = state
+            .settings
+            .lock()
+            .map_err(|_| "读取设置锁失败".to_string())?;
+        cfg.model_pricing.clone()
+    };
+    state
+        .qoder_service
+        .get_session_detail(&session_id, &pricing)
+}
+
+#[tauri::command]
+fn export_qoder_report(
+    state: State<AppState>,
+    start_date: Option<String>,
+    end_date: Option<String>,
+    format: String,
+    output_path: String,
+) -> Result<ExportResult, String> {
+    let (data_dir, pricing) = {
+        let cfg = state
+            .settings
+            .lock()
+            .map_err(|_| "读取设置锁失败".to_string())?;
+        (
+            resolve_effective_qoder_data_dir(&cfg),
+            cfg.model_pricing.clone(),
+        )
+    };
+    let path = PathBuf::from(output_path.trim());
+    let rows = state.qoder_service.export_report(
+        &data_dir,
+        start_date.as_deref(),
+        end_date.as_deref(),
+        &format,
+        &path,
+        &pricing,
+    )?;
+    Ok(ExportResult {
+        path: path.to_string_lossy().to_string(),
+        format,
+        rows,
+    })
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -592,10 +810,13 @@ pub fn run() {
 
             app.manage(AppState {
                 app_data_dir,
-                service: UsageService::new(cache_db_path),
+                service: UsageService::new(cache_db_path.clone()),
+                qoder_service: QoderService::new(cache_db_path),
                 settings: Mutex::new(initial_settings),
                 watcher: Mutex::new(None),
+                qoder_watcher: Mutex::new(None),
                 sync_lock: Mutex::new(()),
+                qoder_sync_lock: Mutex::new(()),
                 is_quitting: AtomicBool::new(false),
             });
 
@@ -603,6 +824,7 @@ pub fn run() {
             sync_autostart_state(app.handle(), launch_at_login);
             refresh_tray_tooltip(app.handle());
             reload_watcher(app.handle());
+            reload_qoder_watcher(app.handle());
 
             // 开机自启且开启静默最小化时，隐藏主窗口仅常驻托盘
             let launched_by_autostart = std::env::args().any(|arg| arg == AUTOSTART_ARG);
@@ -644,6 +866,12 @@ pub fn run() {
             reset_default_pricing,
             get_budget_status,
             export_report,
+            refresh_qoder_usage,
+            get_qoder_overview,
+            get_qoder_breakdown,
+            get_qoder_sessions,
+            get_qoder_session_detail,
+            export_qoder_report,
         ])
         .run(tauri::generate_context!())
         .expect("运行 Antigravity Usage Desktop 失败");

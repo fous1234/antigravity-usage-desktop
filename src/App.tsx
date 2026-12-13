@@ -22,6 +22,7 @@ import {
   Sun,
 } from "lucide-react";
 import {
+  AgentSource,
   api,
   AppLanguage,
   BillingPeriod,
@@ -37,6 +38,10 @@ import {
   ModelUsage,
   OverviewResponse,
   ProjectUsage,
+  QoderBreakdownResponse,
+  QoderOverviewResponse,
+  QoderSessionsResponse,
+  QoderSyncSummary,
   QuotaSummaryResponse,
   SessionRow,
   SettingsResponse,
@@ -51,8 +56,20 @@ import { ModelsTab } from "./components/ModelsTab";
 import { SessionsTab } from "./components/SessionsTab";
 import { SessionDetailDrawer } from "./components/SessionDetailDrawer";
 import { SettingsTab } from "./components/SettingsTab";
+import { QoderOverviewTab } from "./components/QoderOverviewTab";
+import { QoderBreakdownTab } from "./components/QoderBreakdownTab";
+import { QoderSessionsTab } from "./components/QoderSessionsTab";
 
-type TabId = "overview" | "billing" | "projects" | "models" | "sessions" | "settings";
+type TabId =
+  | "overview"
+  | "billing"
+  | "projects"
+  | "models"
+  | "sessions"
+  | "qoder-overview"
+  | "qoder-breakdown"
+  | "qoder-sessions"
+  | "settings";
 
 export default function App() {
   const [settingsRes, setSettingsRes] = useState<SettingsResponse | null>(null);
@@ -82,7 +99,18 @@ function AppShell({
   onPreviewLang: (lang: AppLanguage | null) => void;
 }) {
   const { lang, t } = useI18n();
-  const [tab, setTab] = useState<TabId>("overview");
+  const [activeAgent, setActiveAgent] = useState<AgentSource>(() => {
+    try {
+      return localStorage.getItem("ag_active_agent") === "qoder"
+        ? "qoder"
+        : "antigravity";
+    } catch {
+      return "antigravity";
+    }
+  });
+  const [tab, setTab] = useState<TabId>(() =>
+    activeAgent === "qoder" ? "qoder-overview" : "overview",
+  );
   const [preset, setPreset] = useState<DatePreset>("30d");
   const [customStart, setCustomStart] = useState<string>("");
   const [customEnd, setCustomEnd] = useState<string>("");
@@ -103,6 +131,13 @@ function AppShell({
   const [quotaSummary, setQuotaSummary] = useState<QuotaSummaryResponse | null>(
     null,
   );
+  // Qoder 独立状态（与 Antigravity 物理隔离）
+  const [qoderSyncInfo, setQoderSyncInfo] = useState<QoderSyncSummary | null>(null);
+  const [qoderOverview, setQoderOverview] = useState<QoderOverviewResponse | null>(null);
+  const [qoderBreakdown, setQoderBreakdown] = useState<QoderBreakdownResponse | null>(null);
+  const [qoderSessions, setQoderSessions] = useState<QoderSessionsResponse | null>(null);
+  const [qoderProjectFilter, setQoderProjectFilter] = useState("");
+  const [qoderModelFilter, setQoderModelFilter] = useState("");
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [datePopoverOpen, setDatePopoverOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
@@ -327,6 +362,90 @@ function AppShell({
     }
   };
 
+  const fetchQoderViews = useCallback(async () => {
+    if (isCustomRangeInvalid) {
+      return;
+    }
+    const { start, end } = getRange();
+    try {
+      const [ov, bd, se] = await Promise.all([
+        api.getQoderOverview(start, end),
+        api.getQoderBreakdown(start, end),
+        api.getQoderSessions(start, end, {
+          project: qoderProjectFilter || null,
+          model: qoderModelFilter || null,
+          page: 1,
+          pageSize: 100,
+        }),
+      ]);
+      setQoderOverview(ov);
+      setQoderBreakdown(bd);
+      setQoderSessions(se);
+      setError(null);
+    } catch (e) {
+      setError(t("errReadStats", { err: String(e) }));
+    }
+  }, [isCustomRangeInvalid, getRange, qoderProjectFilter, qoderModelFilter, t]);
+
+  const runQoderSync = useCallback(
+    async (forceRebuild = false) => {
+      setLoading(true);
+      setError(null);
+      try {
+        const s = await api.refreshQoderUsage(forceRebuild);
+        setQoderSyncInfo(s);
+        await fetchQoderViews();
+      } catch (e) {
+        setError(t("errScanLogs", { err: String(e) }));
+      } finally {
+        setLoading(false);
+      }
+    },
+    [fetchQoderViews, t],
+  );
+
+  const handleExportQoder = async (format: "json" | "csv") => {
+    setExportMenuOpen(false);
+    setExportNotice(null);
+    const { start, end } = getRange();
+    const todayStr = toLocalDateStr(new Date());
+    const defaultName = `qoder-usage-report-${todayStr}.${format}`;
+    try {
+      const targetPath = await save({
+        title: t("exportDialogTitle"),
+        defaultPath: defaultName,
+        filters:
+          format === "json"
+            ? [{ name: t("qoderExportFilterJson"), extensions: ["json"] }]
+            : [{ name: t("exportFilterCsv"), extensions: ["csv"] }],
+      });
+      if (!targetPath) return;
+      const result = await api.exportQoderReport(start, end, format, targetPath);
+      setExportNotice(
+        t("exportSuccess", { rows: result.rows, path: result.path }),
+      );
+    } catch (e) {
+      setError(t("exportFailed", { err: String(e) }));
+    }
+  };
+
+  const handleSwitchAgent = (next: AgentSource) => {
+    if (next === activeAgent) return;
+    setActiveAgent(next);
+    setExportMenuOpen(false);
+    try {
+      localStorage.setItem("ag_active_agent", next);
+    } catch {
+      // 忽略无存储权限环境
+    }
+    if (tab !== "settings") {
+      setTab(next === "qoder" ? "qoder-overview" : "overview");
+    }
+    if (next === "qoder" && !qoderSyncInfo) {
+      void runQoderSync(false);
+    }
+  };
+
   const runSync = useCallback(
     async (forceRebuild = false) => {
       setLoading(true);
@@ -354,6 +473,9 @@ function AppShell({
         setError(t("errReadSettings", { err: String(e) }));
       }
       await runSync(false);
+      if (activeAgent === "qoder") {
+        await runQoderSync(false);
+      }
     })();
     // 仅在首次挂载触发一次同步
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -361,18 +483,29 @@ function AppShell({
 
   // 监听后端文件实时同步事件（防抖触发或托盘手动刷新）
   useEffect(() => {
-    let unlisten: (() => void) | undefined;
+    let unlistenAg: (() => void) | undefined;
+    let unlistenQoder: (() => void) | undefined;
     listen<SyncSummary>("usage-synced", (event) => {
       setSyncInfo(event.payload);
     })
       .then((fn) => {
-        unlisten = fn;
+        unlistenAg = fn;
+      })
+      .catch(() => {
+        // 非 Tauri 预览环境静默跳过
+      });
+    listen<QoderSyncSummary>("qoder-usage-synced", (event) => {
+      setQoderSyncInfo(event.payload);
+    })
+      .then((fn) => {
+        unlistenQoder = fn;
       })
       .catch(() => {
         // 非 Tauri 预览环境静默跳过
       });
     return () => {
-      if (unlisten) unlisten();
+      if (unlistenAg) unlistenAg();
+      if (unlistenQoder) unlistenQoder();
     };
   }, []);
 
@@ -383,15 +516,28 @@ function AppShell({
     }
   }, [fetchAllViews, syncInfo]);
 
-  const showEstimatedCost = settingsRes?.settings.showEstimatedCost ?? true;
+  useEffect(() => {
+    if (qoderSyncInfo) {
+      fetchQoderViews();
+    }
+  }, [fetchQoderViews, qoderSyncInfo]);
 
-  const analyticsNav: { id: TabId; label: string; icon: typeof BarChart3 }[] = [
+  const showEstimatedCost = settingsRes?.settings.showEstimatedCost ?? true;
+  const qoderEnabled = settingsRes?.settings.qoderEnabled ?? true;
+
+  const antigravityNav: { id: TabId; label: string; icon: typeof BarChart3 }[] = [
     { id: "overview", label: t("navOverview"), icon: BarChart3 },
     { id: "billing", label: t("navBilling"), icon: CalendarDays },
     { id: "projects", label: t("navProjects"), icon: FolderGit2 },
     { id: "models", label: t("navModels"), icon: Cpu },
     { id: "sessions", label: t("navSessions"), icon: ListTree },
   ];
+  const qoderNav: { id: TabId; label: string; icon: typeof BarChart3 }[] = [
+    { id: "qoder-overview", label: t("navQoderOverview"), icon: BarChart3 },
+    { id: "qoder-breakdown", label: t("navQoderBreakdown"), icon: FolderGit2 },
+    { id: "qoder-sessions", label: t("navQoderSessions"), icon: ListTree },
+  ];
+  const analyticsNav = activeAgent === "qoder" ? qoderNav : antigravityNav;
   const systemNav: { id: TabId; label: string; icon: typeof BarChart3 }[] = [
     { id: "settings", label: t("navSettings"), icon: Settings },
   ];
@@ -430,6 +576,41 @@ function AppShell({
                 </div>
               </div>
             )}
+          </div>
+
+          {/* 双 Agent 分段切换栏（Antigravity / Qoder） */}
+          <div className={sidebarCollapsed ? "px-0.5" : "px-1"}>
+            <div
+              className={`grid ${
+                sidebarCollapsed ? "grid-cols-1 gap-1" : "grid-cols-2 gap-1"
+              } rounded-xl border border-[var(--border)] bg-[var(--surface-muted)] p-0.5`}
+            >
+              {(
+                [
+                  ["antigravity", t("agentAntigravity"), "AG"],
+                  ["qoder", t("agentQoder"), "QD"],
+                ] as [AgentSource, string, string][]
+              ).map(([agentId, label, shortLabel]) => {
+                const active = activeAgent === agentId;
+                return (
+                  <button
+                    key={agentId}
+                    type="button"
+                    title={label}
+                    onClick={() => handleSwitchAgent(agentId)}
+                    className={`py-1.5 text-[11px] rounded-lg transition cursor-pointer truncate ${
+                      sidebarCollapsed ? "px-0 text-center" : "px-2"
+                    } ${
+                      active
+                        ? "bg-[var(--surface)] text-[var(--fg)] font-semibold shadow-xs"
+                        : "text-[var(--fg-muted)] hover:text-[var(--fg)]"
+                    }`}
+                  >
+                    {sidebarCollapsed ? shortLabel : label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {/* 数据洞察分组 */}
@@ -523,7 +704,31 @@ function AppShell({
             </div>
           )}
           {!sidebarCollapsed &&
-            (syncInfo ? (
+            (activeAgent === "qoder" ? (
+              qoderSyncInfo ? (
+                <>
+                  <div className="tabular-nums truncate">
+                    {t("syncIndexed", {
+                      total: qoderSyncInfo.totalFiles,
+                      ms: qoderSyncInfo.elapsedMs,
+                    })}
+                  </div>
+                  <div className="tabular-nums truncate opacity-80">
+                    {t("syncDetail", {
+                      parsed: qoderSyncInfo.parsedFiles,
+                      skipped: qoderSyncInfo.skippedFiles,
+                    })}
+                  </div>
+                  {qoderSyncInfo.skippedBadLines > 0 && (
+                    <div className="text-amber-600 dark:text-amber-400 truncate">
+                      {t("syncBadLines", { count: qoderSyncInfo.skippedBadLines })}
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div>{t("syncInitializing")}</div>
+              )
+            ) : syncInfo ? (
               <>
                 <div className="tabular-nums truncate">
                   {t("syncIndexed", {
@@ -696,30 +901,49 @@ function AppShell({
                   </button>
                   {exportMenuOpen && (
                     <div className="absolute right-0 mt-1.5 w-52 rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-xl py-1.5 z-30 text-xs">
-                      <button
-                        onClick={() => handleExport("markdown")}
-                        className="w-full text-left px-3.5 py-2 hover:bg-[var(--surface-muted)] cursor-pointer"
-                      >
-                        {t("exportMarkdown")}
-                      </button>
-                      <button
-                        onClick={() => handleExport("csv-sessions")}
-                        className="w-full text-left px-3.5 py-2 hover:bg-[var(--surface-muted)] cursor-pointer"
-                      >
-                        {t("exportCsvSessions")}
-                      </button>
-                      <button
-                        onClick={() => handleExport("csv-projects")}
-                        className="w-full text-left px-3.5 py-2 hover:bg-[var(--surface-muted)] cursor-pointer"
-                      >
-                        {t("exportCsvProjects")}
-                      </button>
-                      <button
-                        onClick={() => handleExport("csv-models")}
-                        className="w-full text-left px-3.5 py-2 hover:bg-[var(--surface-muted)] cursor-pointer"
-                      >
-                        {t("exportCsvModels")}
-                      </button>
+                      {activeAgent === "qoder" ? (
+                        <>
+                          <button
+                            onClick={() => handleExportQoder("json")}
+                            className="w-full text-left px-3.5 py-2 hover:bg-[var(--surface-muted)] cursor-pointer"
+                          >
+                            {t("qoderExportJson")}
+                          </button>
+                          <button
+                            onClick={() => handleExportQoder("csv")}
+                            className="w-full text-left px-3.5 py-2 hover:bg-[var(--surface-muted)] cursor-pointer"
+                          >
+                            {t("qoderExportCsv")}
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <button
+                            onClick={() => handleExport("markdown")}
+                            className="w-full text-left px-3.5 py-2 hover:bg-[var(--surface-muted)] cursor-pointer"
+                          >
+                            {t("exportMarkdown")}
+                          </button>
+                          <button
+                            onClick={() => handleExport("csv-sessions")}
+                            className="w-full text-left px-3.5 py-2 hover:bg-[var(--surface-muted)] cursor-pointer"
+                          >
+                            {t("exportCsvSessions")}
+                          </button>
+                          <button
+                            onClick={() => handleExport("csv-projects")}
+                            className="w-full text-left px-3.5 py-2 hover:bg-[var(--surface-muted)] cursor-pointer"
+                          >
+                            {t("exportCsvProjects")}
+                          </button>
+                          <button
+                            onClick={() => handleExport("csv-models")}
+                            className="w-full text-left px-3.5 py-2 hover:bg-[var(--surface-muted)] cursor-pointer"
+                          >
+                            {t("exportCsvModels")}
+                          </button>
+                        </>
+                      )}
                     </div>
                   )}
                 </div>
@@ -750,7 +974,9 @@ function AppShell({
 
             <button
               disabled={loading}
-              onClick={() => runSync(false)}
+              onClick={() =>
+                activeAgent === "qoder" ? runQoderSync(false) : runSync(false)
+              }
               className="px-3.5 py-1.5 text-xs font-medium rounded-full bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200 disabled:opacity-50 flex items-center gap-1.5 cursor-pointer transition shadow-xs"
             >
               <RefreshCw
@@ -935,13 +1161,41 @@ function AppShell({
               onOpenSessionDetail={setDrawerSessionId}
             />
           )}
+          {tab === "qoder-overview" && (
+            <QoderOverviewTab
+              data={qoderOverview}
+              qoderEnabled={qoderEnabled}
+              showEstimatedCost={showEstimatedCost}
+              onGoSettings={() => setTab("settings")}
+            />
+          )}
+          {tab === "qoder-breakdown" && (
+            <QoderBreakdownTab
+              data={qoderBreakdown}
+              qoderEnabled={qoderEnabled}
+              showEstimatedCost={showEstimatedCost}
+              onGoSettings={() => setTab("settings")}
+            />
+          )}
+          {tab === "qoder-sessions" && (
+            <QoderSessionsTab
+              data={qoderSessions}
+              qoderEnabled={qoderEnabled}
+              showEstimatedCost={showEstimatedCost}
+              projectFilter={qoderProjectFilter}
+              modelFilter={qoderModelFilter}
+              onProjectFilterChange={setQoderProjectFilter}
+              onModelFilterChange={setQoderModelFilter}
+              onGoSettings={() => setTab("settings")}
+            />
+          )}
           {tab === "settings" && (
             <SettingsTab
               settingsRes={settingsRes}
               quotaCalibration={quotaSummary?.calibration ?? null}
               onLanguagePreview={(l) => onPreviewLang(l)}
               onThemePreview={(th) => setThemePreview(th)}
-              onSaved={async (res, resyncNeeded) => {
+              onSaved={async (res, resyncNeeded, qoderResyncNeeded) => {
                 setSettingsRes(res);
                 onPreviewLang(null);
                 setThemePreview(null);
@@ -950,9 +1204,15 @@ function AppShell({
                 } else {
                   await fetchAllViews();
                 }
+                if (qoderResyncNeeded) {
+                  await runQoderSync(true);
+                } else if (qoderSyncInfo) {
+                  await fetchQoderViews();
+                }
               }}
               onForceRebuild={() => runSync(true)}
-              appVersion="0.6.1"
+              onForceRebuildQoder={() => runQoderSync(true)}
+              appVersion="0.7.0"
               updateChecking={updateChecking}
               updateInstalling={updateInstalling}
               updateAvailableVersion={pendingUpdate?.version ?? null}
