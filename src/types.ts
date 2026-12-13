@@ -44,9 +44,12 @@ export interface ExportResult {
   rows: number;
 }
 
+export type AppLanguage = "zh-CN" | "en-US";
+
 export interface AppSettings {
   customDataDir: string | null;
   theme: "system" | "light" | "dark" | string;
+  language: AppLanguage | string;
   showEstimatedCost: boolean;
   closeToTray: boolean;
   autoWatchEnabled: boolean;

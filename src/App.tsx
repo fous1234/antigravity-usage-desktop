@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import {
   api,
+  AppLanguage,
   BudgetPeriodStatus,
   BudgetStatusResponse,
   computePresetRange,
@@ -30,6 +31,7 @@ import {
   SyncSummary,
   toLocalDateStr,
 } from "./types";
+import { I18nProvider, normalizeLanguage, useI18n } from "./i18n";
 import { OverviewTab } from "./components/OverviewTab";
 import { ProjectsTab } from "./components/ProjectsTab";
 import { ModelsTab } from "./components/ModelsTab";
@@ -39,6 +41,33 @@ import { SettingsTab } from "./components/SettingsTab";
 type TabId = "overview" | "projects" | "models" | "sessions" | "settings";
 
 export default function App() {
+  const [settingsRes, setSettingsRes] = useState<SettingsResponse | null>(null);
+  const [previewLang, setPreviewLang] = useState<AppLanguage | null>(null);
+
+  const activeLang: AppLanguage =
+    previewLang ?? normalizeLanguage(settingsRes?.settings.language);
+
+  return (
+    <I18nProvider lang={activeLang}>
+      <AppShell
+        settingsRes={settingsRes}
+        setSettingsRes={setSettingsRes}
+        onPreviewLang={setPreviewLang}
+      />
+    </I18nProvider>
+  );
+}
+
+function AppShell({
+  settingsRes,
+  setSettingsRes,
+  onPreviewLang,
+}: {
+  settingsRes: SettingsResponse | null;
+  setSettingsRes: (res: SettingsResponse) => void;
+  onPreviewLang: (lang: AppLanguage | null) => void;
+}) {
+  const { lang, t } = useI18n();
   const [tab, setTab] = useState<TabId>("overview");
   const [preset, setPreset] = useState<DatePreset>("30d");
   const [customStart, setCustomStart] = useState<string>("");
@@ -47,7 +76,6 @@ export default function App() {
   const [sessionSearch, setSessionSearch] = useState("");
   const [sessionSort, setSessionSort] = useState<"time" | "tokens">("time");
 
-  const [settingsRes, setSettingsRes] = useState<SettingsResponse | null>(null);
   const [syncInfo, setSyncInfo] = useState<SyncSummary | null>(null);
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
   const [projects, setProjects] = useState<ProjectUsage[]>([]);
@@ -102,9 +130,9 @@ export default function App() {
       setBudgetStatus(bg);
       setError(null);
     } catch (e) {
-      setError(`读取统计数据失败: ${String(e)}`);
+      setError(t("errReadStats", { err: String(e) }));
     }
-  }, [getRange, granularity, sessionSearch, sessionSort]);
+  }, [getRange, granularity, sessionSearch, sessionSort, t]);
 
   const handleExport = async (format: ExportFormat) => {
     setExportMenuOpen(false);
@@ -117,17 +145,25 @@ export default function App() {
       : `antigravity-${format}-${todayStr}.csv`;
     try {
       const targetPath = await save({
-        title: "导出用量统计报告",
+        title: t("exportDialogTitle"),
         defaultPath: defaultName,
         filters: isMd
-          ? [{ name: "Markdown 文档", extensions: ["md"] }]
-          : [{ name: "CSV 表格 (Excel 兼容)", extensions: ["csv"] }],
+          ? [{ name: t("exportFilterMd"), extensions: ["md"] }]
+          : [{ name: t("exportFilterCsv"), extensions: ["csv"] }],
       });
       if (!targetPath) return;
-      const result = await api.exportReport(start, end, format, targetPath);
-      setExportNotice(`已导出 ${result.rows} 条记录至 ${result.path}`);
+      const result = await api.exportReport(
+        start,
+        end,
+        format,
+        targetPath,
+        lang,
+      );
+      setExportNotice(
+        t("exportSuccess", { rows: result.rows, path: result.path }),
+      );
     } catch (e) {
-      setError(`导出报告失败: ${String(e)}`);
+      setError(t("exportFailed", { err: String(e) }));
     }
   };
 
@@ -140,12 +176,12 @@ export default function App() {
         setSyncInfo(s);
         await fetchAllViews();
       } catch (e) {
-        setError(`扫描本地日志失败: ${String(e)}`);
+        setError(t("errScanLogs", { err: String(e) }));
       } finally {
         setLoading(false);
       }
     },
-    [fetchAllViews],
+    [fetchAllViews, t],
   );
 
   // 启动时加载设置并执行一次自动增量扫描
@@ -155,7 +191,7 @@ export default function App() {
         const res = await api.getSettings();
         setSettingsRes(res);
       } catch (e) {
-        setError(`读取设置失败: ${String(e)}`);
+        setError(t("errReadSettings", { err: String(e) }));
       }
       await runSync(false);
     })();
@@ -190,11 +226,11 @@ export default function App() {
   const showEstimatedCost = settingsRes?.settings.showEstimatedCost ?? true;
 
   const navItems: { id: TabId; label: string; icon: typeof BarChart3 }[] = [
-    { id: "overview", label: "总览看板", icon: BarChart3 },
-    { id: "projects", label: "按项目", icon: FolderGit2 },
-    { id: "models", label: "按模型", icon: Cpu },
-    { id: "sessions", label: "会话明细", icon: ListTree },
-    { id: "settings", label: "设置", icon: Settings },
+    { id: "overview", label: t("navOverview"), icon: BarChart3 },
+    { id: "projects", label: t("navProjects"), icon: FolderGit2 },
+    { id: "models", label: t("navModels"), icon: Cpu },
+    { id: "sessions", label: t("navSessions"), icon: ListTree },
+    { id: "settings", label: t("navSettings"), icon: Settings },
   ];
 
   return (
@@ -208,7 +244,7 @@ export default function App() {
             </div>
             <div className="text-[11px] text-slate-400 mt-0.5 flex items-center gap-1">
               <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
-              纯本地离线 · 零风控
+              {t("appBadge")}
             </div>
           </div>
 
@@ -239,25 +275,31 @@ export default function App() {
           {settingsRes?.settings.autoWatchEnabled && (
             <div className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400 mb-1">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-              后台实时监听中
+              {t("watchingStatus")}
             </div>
           )}
           {syncInfo ? (
             <>
               <div>
-                已索引 {syncInfo.totalFiles} 个日志（{syncInfo.elapsedMs} ms）
+                {t("syncIndexed", {
+                  total: syncInfo.totalFiles,
+                  ms: syncInfo.elapsedMs,
+                })}
               </div>
               <div>
-                本次解析 {syncInfo.parsedFiles} · 跳过 {syncInfo.skippedFiles}
+                {t("syncDetail", {
+                  parsed: syncInfo.parsedFiles,
+                  skipped: syncInfo.skippedFiles,
+                })}
               </div>
               {syncInfo.skippedBadLines > 0 && (
                 <div className="text-amber-500">
-                  已容错跳过 {syncInfo.skippedBadLines} 条异常行
+                  {t("syncBadLines", { count: syncInfo.skippedBadLines })}
                 </div>
               )}
             </>
           ) : (
-            <div>正在初始化本地缓存...</div>
+            <div>{t("syncInitializing")}</div>
           )}
         </div>
       </aside>
@@ -276,11 +318,11 @@ export default function App() {
                 <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 bg-slate-50 dark:bg-slate-800/60">
                   {(
                     [
-                      ["today", "今日"],
-                      ["7d", "近 7 天"],
-                      ["30d", "近 30 天"],
-                      ["all", "全部"],
-                      ["custom", "自定义"],
+                      ["today", t("presetToday")],
+                      ["7d", t("preset7d")],
+                      ["30d", t("preset30d")],
+                      ["all", t("presetAll")],
+                      ["custom", t("presetCustom")],
                     ] as [DatePreset, string][]
                   ).map(([p, label]) => (
                     <button
@@ -305,7 +347,7 @@ export default function App() {
                       onChange={(e) => setCustomStart(e.target.value)}
                       className="px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
                     />
-                    <span className="text-slate-400">至</span>
+                    <span className="text-slate-400">{t("dateTo")}</span>
                     <input
                       type="date"
                       value={customEnd}
@@ -314,47 +356,45 @@ export default function App() {
                     />
                   </div>
                 )}
-              </>
-            )}
 
-            {tab !== "settings" && (
-              <div className="relative">
-                <button
-                  onClick={() => setExportMenuOpen((v) => !v)}
-                  className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  导出报告
-                </button>
-                {exportMenuOpen && (
-                  <div className="absolute right-0 mt-1.5 w-48 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg py-1 z-20 text-xs">
-                    <button
-                      onClick={() => handleExport("markdown")}
-                      className="w-full text-left px-3 py-2 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                    >
-                      Markdown 完整报告 (.md)
-                    </button>
-                    <button
-                      onClick={() => handleExport("csv-sessions")}
-                      className="w-full text-left px-3 py-2 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                    >
-                      会话明细 CSV (.csv)
-                    </button>
-                    <button
-                      onClick={() => handleExport("csv-projects")}
-                      className="w-full text-left px-3 py-2 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                    >
-                      项目汇总 CSV (.csv)
-                    </button>
-                    <button
-                      onClick={() => handleExport("csv-models")}
-                      className="w-full text-left px-3 py-2 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                    >
-                      模型汇总 CSV (.csv)
-                    </button>
-                  </div>
-                )}
-              </div>
+                <div className="relative">
+                  <button
+                    onClick={() => setExportMenuOpen((v) => !v)}
+                    className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    {t("exportReport")}
+                  </button>
+                  {exportMenuOpen && (
+                    <div className="absolute right-0 mt-1.5 w-52 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg py-1 z-20 text-xs">
+                      <button
+                        onClick={() => handleExport("markdown")}
+                        className="w-full text-left px-3 py-2 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                      >
+                        {t("exportMarkdown")}
+                      </button>
+                      <button
+                        onClick={() => handleExport("csv-sessions")}
+                        className="w-full text-left px-3 py-2 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                      >
+                        {t("exportCsvSessions")}
+                      </button>
+                      <button
+                        onClick={() => handleExport("csv-projects")}
+                        className="w-full text-left px-3 py-2 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                      >
+                        {t("exportCsvProjects")}
+                      </button>
+                      <button
+                        onClick={() => handleExport("csv-models")}
+                        className="w-full text-left px-3 py-2 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                      >
+                        {t("exportCsvModels")}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </>
             )}
 
             <button
@@ -362,8 +402,10 @@ export default function App() {
               onClick={() => runSync(false)}
               className="px-3 py-1.5 text-xs font-medium rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50 flex items-center gap-1.5 cursor-pointer"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
-              {loading ? "扫描中..." : "刷新"}
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`}
+              />
+              {loading ? t("scanning") : t("refresh")}
             </button>
           </div>
         </header>
@@ -383,15 +425,15 @@ export default function App() {
                 onClick={() => setExportNotice(null)}
                 className="shrink-0 underline cursor-pointer"
               >
-                关闭
+                {t("close")}
               </button>
             </div>
           )}
 
           {budgetStatus &&
             ([
-              ["每日", budgetStatus.daily],
-              ["每月", budgetStatus.monthly],
+              [t("budgetDaily"), budgetStatus.daily],
+              [t("budgetMonthly"), budgetStatus.monthly],
             ] as [string, BudgetPeriodStatus][])
               .filter(([, item]) => item.enabled && item.level !== "normal")
               .map(([label, item]) => {
@@ -417,16 +459,23 @@ export default function App() {
                     <div className="flex items-center gap-2">
                       <AlertTriangle className="w-4 h-4 shrink-0" />
                       <span>
-                        {label}预算（{item.periodKey}）
-                        {exceeded ? "已超限" : "接近上限"}：{usedText} /{" "}
-                        {limitText}（{pct}%）
+                        {t("budgetBanner", {
+                          period: label,
+                          key: item.periodKey,
+                          status: exceeded
+                            ? t("budgetExceeded")
+                            : t("budgetWarning"),
+                          used: usedText,
+                          limit: limitText,
+                          pct,
+                        })}
                       </span>
                     </div>
                     <button
                       onClick={() => setTab("settings")}
                       className="underline font-medium cursor-pointer"
                     >
-                      调整预算
+                      {t("budgetAdjust")}
                     </button>
                   </div>
                 );
@@ -466,8 +515,10 @@ export default function App() {
           {tab === "settings" && (
             <SettingsTab
               settingsRes={settingsRes}
+              onLanguagePreview={(l) => onPreviewLang(l)}
               onSaved={async (res, resyncNeeded) => {
                 setSettingsRes(res);
+                onPreviewLang(null);
                 if (resyncNeeded) {
                   await runSync(true);
                 } else {

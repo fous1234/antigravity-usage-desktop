@@ -13,6 +13,7 @@ import {
   formatUsd,
   SessionRow,
 } from "../types";
+import { useI18n } from "../i18n";
 
 interface Props {
   sessions: SessionRow[];
@@ -31,6 +32,7 @@ export function SessionsTab({
   onSortByChange,
   showEstimatedCost,
 }: Props) {
+  const { t } = useI18n();
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
   const toggle = (id: string) => {
@@ -47,7 +49,7 @@ export function SessionsTab({
             type="text"
             value={search}
             onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="搜索会话标题、项目名、模型或 UUID..."
+            placeholder={t("sessionsSearchPlaceholder")}
             className="w-full pl-9 pr-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
           />
         </div>
@@ -61,7 +63,7 @@ export function SessionsTab({
                 : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
             }`}
           >
-            按最近活跃
+            {t("sortByTime")}
           </button>
           <button
             onClick={() => onSortByChange("tokens")}
@@ -71,7 +73,7 @@ export function SessionsTab({
                 : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
             }`}
           >
-            按总 Token 降序
+            {t("sortByTokens")}
           </button>
         </div>
       </div>
@@ -79,7 +81,7 @@ export function SessionsTab({
       {/* 会话列表 */}
       {sessions.length === 0 ? (
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-10 text-center text-slate-500">
-          未找到匹配的会话记录。
+          {t("sessionsEmpty")}
         </div>
       ) : (
         <div className="space-y-2.5">
@@ -125,12 +127,14 @@ export function SessionsTab({
                         </span>
                         {s.subagentCount > 0 && (
                           <span className="text-[11px] px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-300">
-                            子智能体 ×{s.subagentCount}
+                            {t("badgeSubagent", { count: s.subagentCount })}
                           </span>
                         )}
                         {s.sideQuestionCount > 0 && (
                           <span className="text-[11px] px-2 py-0.5 rounded-full bg-purple-50 dark:bg-purple-950/60 text-purple-600 dark:text-purple-300">
-                            侧边追问 ×{s.sideQuestionCount}
+                            {t("badgeSideQuestion", {
+                              count: s.sideQuestionCount,
+                            })}
                           </span>
                         )}
                       </div>
@@ -147,13 +151,17 @@ export function SessionsTab({
                     <div>
                       <div
                         className="text-sm font-semibold tabular-nums text-slate-900 dark:text-white"
-                        title={`合并总 Token: ${formatExact(s.totalMetrics.totalTokens)}`}
+                        title={t("sessionMergedTitle", {
+                          exact: formatExact(s.totalMetrics.totalTokens),
+                        })}
                       >
                         {formatTokens(s.totalMetrics.totalTokens)}
                       </div>
                       <div className="text-[11px] text-slate-400 tabular-nums">
-                        {formatExact(s.totalMetrics.calls)} 次调用 · 命中{" "}
-                        {formatPercent(s.totalMetrics.cacheHitRate)}
+                        {t("sessionCallsHit", {
+                          calls: formatExact(s.totalMetrics.calls),
+                          rate: formatPercent(s.totalMetrics.cacheHitRate),
+                        })}
                       </div>
                     </div>
                     {showEstimatedCost && (
@@ -168,7 +176,9 @@ export function SessionsTab({
                 {hasChildren && isOpen && (
                   <div className="border-t border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 px-5 py-3 space-y-2">
                     <div className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
-                      主会话与子任务明细拆解（共 {1 + s.children.length} 个执行上下文）
+                      {t("sessionChildrenTitle", {
+                        count: 1 + s.children.length,
+                      })}
                     </div>
 
                     {/* 主会话自身行 */}
@@ -176,17 +186,25 @@ export function SessionsTab({
                       <div className="flex items-center gap-2">
                         <MessageSquare className="w-3.5 h-3.5 text-sky-500" />
                         <span className="font-medium text-slate-800 dark:text-slate-200">
-                          主会话自身
+                          {t("sessionOwnLabel")}
                         </span>
                         <span className="text-slate-400 font-mono">
                           {s.conversationId.slice(0, 8)}
                         </span>
                       </div>
                       <div className="flex items-center gap-4 tabular-nums text-slate-600 dark:text-slate-300">
-                        <span>{s.ownMetrics.calls} 次</span>
-                        <span>总 {formatTokens(s.ownMetrics.totalTokens)}</span>
+                        <span>
+                          {t("sessionUnitCalls", { count: s.ownMetrics.calls })}
+                        </span>
+                        <span>
+                          {t("sessionUnitTotal", {
+                            val: formatTokens(s.ownMetrics.totalTokens),
+                          })}
+                        </span>
                         <span className="text-indigo-600 dark:text-indigo-400">
-                          缓存 {formatPercent(s.ownMetrics.cacheHitRate)}
+                          {t("sessionUnitCache", {
+                            rate: formatPercent(s.ownMetrics.cacheHitRate),
+                          })}
                         </span>
                         {showEstimatedCost && (
                           <span className="text-amber-600 dark:text-amber-400 w-14 text-right">
@@ -221,10 +239,18 @@ export function SessionsTab({
                           </span>
                         </div>
                         <div className="flex items-center gap-4 tabular-nums text-slate-600 dark:text-slate-300">
-                          <span>{c.metrics.calls} 次</span>
-                          <span>总 {formatTokens(c.metrics.totalTokens)}</span>
+                          <span>
+                            {t("sessionUnitCalls", { count: c.metrics.calls })}
+                          </span>
+                          <span>
+                            {t("sessionUnitTotal", {
+                              val: formatTokens(c.metrics.totalTokens),
+                            })}
+                          </span>
                           <span className="text-indigo-600 dark:text-indigo-400">
-                            缓存 {formatPercent(c.metrics.cacheHitRate)}
+                            {t("sessionUnitCache", {
+                              rate: formatPercent(c.metrics.cacheHitRate),
+                            })}
                           </span>
                           {showEstimatedCost && (
                             <span className="text-amber-600 dark:text-amber-400 w-14 text-right">

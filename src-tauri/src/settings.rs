@@ -57,6 +57,7 @@ impl Default for AppSettings {
         Self {
             custom_data_dir: None,
             theme: "system".to_string(),
+            language: "zh-CN".to_string(),
             show_estimated_cost: true,
             close_to_tray: true,
             auto_watch_enabled: true,

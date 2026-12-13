@@ -10,15 +10,29 @@ import {
   Trash2,
   XCircle,
 } from "lucide-react";
-import { api, AppSettings, ModelPricing, SettingsResponse } from "../types";
+import {
+  api,
+  AppLanguage,
+  AppSettings,
+  ModelPricing,
+  SettingsResponse,
+} from "../types";
+import { normalizeLanguage, useI18n } from "../i18n";
 
 interface Props {
   settingsRes: SettingsResponse | null;
+  onLanguagePreview: (lang: AppLanguage) => void;
   onSaved: (res: SettingsResponse, resyncNeeded: boolean) => void;
   onForceRebuild: () => void;
 }
 
-export function SettingsTab({ settingsRes, onSaved, onForceRebuild }: Props) {
+export function SettingsTab({
+  settingsRes,
+  onLanguagePreview,
+  onSaved,
+  onForceRebuild,
+}: Props) {
+  const { t } = useI18n();
   const [draft, setDraft] = useState<AppSettings | null>(null);
   const [saving, setSaving] = useState(false);
   const [tip, setTip] = useState<string | null>(null);
@@ -35,7 +49,7 @@ export function SettingsTab({ settingsRes, onSaved, onForceRebuild }: Props) {
     const selected = await open({
       directory: true,
       multiple: false,
-      title: "选择 Google Antigravity 数据目录（包含 brain 子目录）",
+      title: t("dataDirBrowseTitle"),
     });
     if (typeof selected === "string" && selected.trim()) {
       setDraft({ ...draft, customDataDir: selected.trim() });
@@ -52,10 +66,10 @@ export function SettingsTab({ settingsRes, onSaved, onForceRebuild }: Props) {
         ...draft,
         customDataDir: newDir ? newDir : null,
       });
-      setTip("设置已保存");
+      setTip(t("tipSaved"));
       onSaved(res, oldDir !== newDir);
     } catch (e) {
-      setTip(`保存失败: ${String(e)}`);
+      setTip(t("tipSaveFailed", { err: String(e) }));
     } finally {
       setSaving(false);
     }
@@ -64,7 +78,7 @@ export function SettingsTab({ settingsRes, onSaved, onForceRebuild }: Props) {
   const handleResetPricing = async () => {
     const defaults = await api.resetDefaultPricing();
     setDraft({ ...draft, modelPricing: defaults });
-    setTip("已恢复内置单价，请点击保存生效");
+    setTip(t("tipPricingReset"));
   };
 
   const updateRow = (
@@ -77,6 +91,8 @@ export function SettingsTab({ settingsRes, onSaved, onForceRebuild }: Props) {
     setDraft({ ...draft, modelPricing: next });
   };
 
+  const draftLang = normalizeLanguage(draft.language);
+
   return (
     <div className="space-y-6 max-w-4xl">
       {/* 隐私与零风控声明 */}
@@ -84,13 +100,13 @@ export function SettingsTab({ settingsRes, onSaved, onForceRebuild }: Props) {
         <ShieldCheck className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
         <div className="text-xs leading-relaxed text-emerald-900 dark:text-emerald-200">
           <div className="font-semibold text-sm mb-0.5">
-            纯本地离线架构 · 零账号风控
+            {t("privacyTitle")}
           </div>
-          本应用仅以只读方式读取本地磁盘上的{" "}
-          <code className="font-mono">transcript.jsonl</code> 与{" "}
+          {t("privacyBodyBefore")}{" "}
+          <code className="font-mono">transcript.jsonl</code>{" "}
+          {t("privacyBodyMid")}{" "}
           <code className="font-mono">conversation_summaries.db</code>
-          ，不发起任何网络请求，不读取 Google 账号凭据或登录态，不向 Antigravity
-          目录写入任何文件。
+          {t("privacyBodyAfter")}
         </div>
       </div>
 
@@ -98,10 +114,10 @@ export function SettingsTab({ settingsRes, onSaved, onForceRebuild }: Props) {
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
         <div>
           <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-            Antigravity 数据目录
+            {t("dataDirTitle")}
           </h3>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            默认自动探测：{settingsRes.defaultDataDir}
+            {t("dataDirDefault", { path: settingsRes.defaultDataDir })}
           </p>
         </div>
 
@@ -112,7 +128,9 @@ export function SettingsTab({ settingsRes, onSaved, onForceRebuild }: Props) {
             onChange={(e) =>
               setDraft({ ...draft, customDataDir: e.target.value })
             }
-            placeholder={`留空则自动使用默认目录（${settingsRes.defaultDataDir}）`}
+            placeholder={t("dataDirPlaceholder", {
+              path: settingsRes.defaultDataDir,
+            })}
             className="flex-1 min-w-64 px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-mono"
           />
           <button
@@ -120,14 +138,14 @@ export function SettingsTab({ settingsRes, onSaved, onForceRebuild }: Props) {
             className="px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1.5 cursor-pointer"
           >
             <FolderOpen className="w-4 h-4" />
-            选择目录
+            {t("btnSelectDir")}
           </button>
           <button
             onClick={() => setDraft({ ...draft, customDataDir: null })}
             className="px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1.5 cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            恢复默认
+            {t("btnResetDefault")}
           </button>
         </div>
 
@@ -138,8 +156,10 @@ export function SettingsTab({ settingsRes, onSaved, onForceRebuild }: Props) {
             ) : (
               <XCircle className="w-4 h-4 text-rose-500" />
             )}
-            日志目录（brain/）：
-            {settingsRes.dataDirValid ? "已检测到" : "未找到"}
+            {t("statusBrainDir")}
+            {settingsRes.dataDirValid
+              ? t("statusFound")
+              : t("statusNotFound")}
           </span>
           <span className="flex items-center gap-1.5">
             {settingsRes.hasMetadataDb ? (
@@ -147,33 +167,67 @@ export function SettingsTab({ settingsRes, onSaved, onForceRebuild }: Props) {
             ) : (
               <XCircle className="w-4 h-4 text-amber-500" />
             )}
-            元数据索引库（conversation_summaries.db）：
-            {settingsRes.hasMetadataDb ? "已就绪（只读）" : "未找到（将自动降级）"}
+            {t("statusMetaDb")}
+            {settingsRes.hasMetadataDb
+              ? t("statusMetaReady")
+              : t("statusMetaFallback")}
           </span>
         </div>
       </div>
 
-      {/* 外观与费用显示开关 */}
+      {/* 外观、语言与运行偏好 */}
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
         <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-          外观与显示偏好
+          {t("prefTitle")}
         </h3>
 
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <div className="text-sm text-slate-800 dark:text-slate-200">
-              界面主题
+              {t("prefLanguage")}
             </div>
             <div className="text-xs text-slate-500">
-              默认跟随 Windows 系统浅色/深色设置
+              {t("prefLanguageDesc")}
             </div>
           </div>
           <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 bg-slate-50 dark:bg-slate-800/60">
             {(
               [
-                ["system", "跟随系统"],
-                ["light", "浅色"],
-                ["dark", "深色"],
+                ["zh-CN", "简体中文"],
+                ["en-US", "English"],
+              ] as [AppLanguage, string][]
+            ).map(([val, label]) => (
+              <button
+                key={val}
+                onClick={() => {
+                  setDraft({ ...draft, language: val });
+                  onLanguagePreview(val);
+                }}
+                className={`px-3 py-1 text-xs rounded-md transition cursor-pointer ${
+                  draftLang === val
+                    ? "bg-white dark:bg-slate-700 text-slate-900 dark:text-white font-medium shadow-xs"
+                    : "text-slate-500 dark:text-slate-400"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-4 pt-3 border-t border-slate-100 dark:border-slate-800">
+          <div>
+            <div className="text-sm text-slate-800 dark:text-slate-200">
+              {t("prefTheme")}
+            </div>
+            <div className="text-xs text-slate-500">{t("prefThemeDesc")}</div>
+          </div>
+          <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 bg-slate-50 dark:bg-slate-800/60">
+            {(
+              [
+                ["system", t("themeSystem")],
+                ["light", t("themeLight")],
+                ["dark", t("themeDark")],
               ] as [string, string][]
             ).map(([val, label]) => (
               <button
@@ -194,10 +248,10 @@ export function SettingsTab({ settingsRes, onSaved, onForceRebuild }: Props) {
         <div className="flex items-center justify-between gap-4 pt-3 border-t border-slate-100 dark:border-slate-800">
           <div>
             <div className="text-sm text-slate-800 dark:text-slate-200">
-              显示参考估算费用（USD）
+              {t("prefShowCost")}
             </div>
             <div className="text-xs text-slate-500">
-              关闭后各视图仅聚焦 Token 数量与缓存命中率
+              {t("prefShowCostDesc")}
             </div>
           </div>
           <input
@@ -213,10 +267,10 @@ export function SettingsTab({ settingsRes, onSaved, onForceRebuild }: Props) {
         <div className="flex items-center justify-between gap-4 pt-3 border-t border-slate-100 dark:border-slate-800">
           <div>
             <div className="text-sm text-slate-800 dark:text-slate-200">
-              后台文件系统实时监听
+              {t("prefAutoWatch")}
             </div>
             <div className="text-xs text-slate-500">
-              新对话落盘后防抖自动增量同步并刷新看板，无需手动点击刷新
+              {t("prefAutoWatchDesc")}
             </div>
           </div>
           <input
@@ -232,10 +286,10 @@ export function SettingsTab({ settingsRes, onSaved, onForceRebuild }: Props) {
         <div className="flex items-center justify-between gap-4 pt-3 border-t border-slate-100 dark:border-slate-800">
           <div>
             <div className="text-sm text-slate-800 dark:text-slate-200">
-              关闭窗口时最小化到系统托盘
+              {t("prefCloseToTray")}
             </div>
             <div className="text-xs text-slate-500">
-              点击右上角关闭按钮后隐藏至托盘继续后台监听，可在托盘菜单彻底退出
+              {t("prefCloseToTrayDesc")}
             </div>
           </div>
           <input
@@ -253,17 +307,17 @@ export function SettingsTab({ settingsRes, onSaved, onForceRebuild }: Props) {
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
         <div>
           <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-            本地预算软上限提醒
+            {t("budgetSectionTitle")}
           </h3>
           <p className="text-xs text-slate-500 mt-0.5">
-            达到上限 80% 触发黄色预警，达到 100% 触发红色超限；同周期每个级别最多弹窗一次
+            {t("budgetSectionDesc")}
           </p>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div className="space-y-2 rounded-lg border border-slate-100 dark:border-slate-800 p-3.5">
             <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
-              每日上限（按本机时区自然日）
+              {t("budgetDailyTitle")}
             </div>
             <div className="flex items-center gap-2">
               <select
@@ -279,9 +333,9 @@ export function SettingsTab({ settingsRes, onSaved, onForceRebuild }: Props) {
                 }
                 className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
               >
-                <option value="none">关闭</option>
-                <option value="tokens">总 Token 数</option>
-                <option value="cost">参考费用 (USD)</option>
+                <option value="none">{t("budgetOptNone")}</option>
+                <option value="tokens">{t("budgetOptTokens")}</option>
+                <option value="cost">{t("budgetOptCost")}</option>
               </select>
               <input
                 type="number"
@@ -298,7 +352,7 @@ export function SettingsTab({ settingsRes, onSaved, onForceRebuild }: Props) {
                     },
                   })
                 }
-                placeholder="输入上限值"
+                placeholder={t("budgetInputPlaceholder")}
                 className="flex-1 px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 disabled:opacity-50 tabular-nums"
               />
             </div>
@@ -306,7 +360,7 @@ export function SettingsTab({ settingsRes, onSaved, onForceRebuild }: Props) {
 
           <div className="space-y-2 rounded-lg border border-slate-100 dark:border-slate-800 p-3.5">
             <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
-              每月上限（按本机时区自然月）
+              {t("budgetMonthlyTitle")}
             </div>
             <div className="flex items-center gap-2">
               <select
@@ -316,15 +370,18 @@ export function SettingsTab({ settingsRes, onSaved, onForceRebuild }: Props) {
                     ...draft,
                     budget: {
                       ...draft.budget,
-                      monthlyMetric: e.target.value as "none" | "tokens" | "cost",
+                      monthlyMetric: e.target.value as
+                        | "none"
+                        | "tokens"
+                        | "cost",
                     },
                   })
                 }
                 className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
               >
-                <option value="none">关闭</option>
-                <option value="tokens">总 Token 数</option>
-                <option value="cost">参考费用 (USD)</option>
+                <option value="none">{t("budgetOptNone")}</option>
+                <option value="tokens">{t("budgetOptTokens")}</option>
+                <option value="cost">{t("budgetOptCost")}</option>
               </select>
               <input
                 type="number"
@@ -341,7 +398,7 @@ export function SettingsTab({ settingsRes, onSaved, onForceRebuild }: Props) {
                     },
                   })
                 }
-                placeholder="输入上限值"
+                placeholder={t("budgetInputPlaceholder")}
                 className="flex-1 px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 disabled:opacity-50 tabular-nums"
               />
             </div>
@@ -351,10 +408,10 @@ export function SettingsTab({ settingsRes, onSaved, onForceRebuild }: Props) {
         <div className="flex items-center justify-between gap-4 pt-2 border-t border-slate-100 dark:border-slate-800">
           <div>
             <div className="text-sm text-slate-800 dark:text-slate-200">
-              开启系统原生桌面通知
+              {t("budgetSysNotify")}
             </div>
             <div className="text-xs text-slate-500">
-              最小化在托盘时，达到 80% 或 100% 预算上限自动推送桌面提醒
+              {t("budgetSysNotifyDesc")}
             </div>
           </div>
           <input
@@ -379,18 +436,16 @@ export function SettingsTab({ settingsRes, onSaved, onForceRebuild }: Props) {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-              静态模型参考单价表（USD / 百万 Token）
+              {t("pricingTitle")}
             </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              按模型标识前缀匹配，完全本地保存，绝不联网拉取
-            </p>
+            <p className="text-xs text-slate-500 mt-0.5">{t("pricingDesc")}</p>
           </div>
           <div className="flex items-center gap-2">
             <button
               onClick={handleResetPricing}
               className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
             >
-              重置默认
+              {t("btnResetPricing")}
             </button>
             <button
               onClick={() =>
@@ -410,7 +465,7 @@ export function SettingsTab({ settingsRes, onSaved, onForceRebuild }: Props) {
               className="px-2.5 py-1.5 text-xs rounded-lg bg-slate-900 dark:bg-slate-700 text-white hover:opacity-90 flex items-center gap-1 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
-              新增模型
+              {t("btnAddModel")}
             </button>
           </div>
         </div>
@@ -419,10 +474,18 @@ export function SettingsTab({ settingsRes, onSaved, onForceRebuild }: Props) {
           <table className="w-full text-xs">
             <thead className="text-slate-500 border-b border-slate-200 dark:border-slate-800">
               <tr>
-                <th className="py-2 text-left font-medium">模型前缀 / 标识</th>
-                <th className="py-2 text-right font-medium">新增输入 ($/1M)</th>
-                <th className="py-2 text-right font-medium">缓存读取 ($/1M)</th>
-                <th className="py-2 text-right font-medium">输出 ($/1M)</th>
+                <th className="py-2 text-left font-medium">
+                  {t("colModelPattern")}
+                </th>
+                <th className="py-2 text-right font-medium">
+                  {t("colInputPrice")}
+                </th>
+                <th className="py-2 text-right font-medium">
+                  {t("colCachePrice")}
+                </th>
+                <th className="py-2 text-right font-medium">
+                  {t("colOutputPrice")}
+                </th>
                 <th className="py-2 w-10" />
               </tr>
             </thead>
@@ -436,7 +499,7 @@ export function SettingsTab({ settingsRes, onSaved, onForceRebuild }: Props) {
                       onChange={(e) =>
                         updateRow(idx, "modelPattern", e.target.value)
                       }
-                      placeholder="例如 gemini-4-neon"
+                      placeholder={t("pricingPlaceholder")}
                       className="w-full px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono"
                     />
                   </td>
@@ -496,7 +559,7 @@ export function SettingsTab({ settingsRes, onSaved, onForceRebuild }: Props) {
                         })
                       }
                       className="text-slate-400 hover:text-rose-500 cursor-pointer"
-                      title="删除此行"
+                      title={t("btnDeleteRow")}
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -514,7 +577,7 @@ export function SettingsTab({ settingsRes, onSaved, onForceRebuild }: Props) {
           onClick={onForceRebuild}
           className="px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
         >
-          强制全量重建本地缓存
+          {t("btnForceRebuild")}
         </button>
 
         <div className="flex items-center gap-3">
@@ -529,7 +592,7 @@ export function SettingsTab({ settingsRes, onSaved, onForceRebuild }: Props) {
             className="px-4 py-2 text-sm font-medium rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50 flex items-center gap-1.5 cursor-pointer"
           >
             <Save className="w-4 h-4" />
-            {saving ? "保存中..." : "保存设置"}
+            {saving ? t("btnSaving") : t("btnSaveSettings")}
           </button>
         </div>
       </div>

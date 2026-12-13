@@ -321,6 +321,7 @@ fn settings_backward_compatibility_defaults() {
 
     let loaded = antigravity_usage_desktop_lib::settings::load_settings(temp.path());
     assert_eq!(loaded.theme, "dark");
+    assert_eq!(loaded.language, "zh-CN", "旧配置升级后应默认简体中文");
     assert!(!loaded.show_estimated_cost);
     assert!(loaded.close_to_tray, "旧配置升级后应默认开启关闭到托盘");
     assert!(loaded.auto_watch_enabled, "旧配置升级后应默认开启后台监听");
