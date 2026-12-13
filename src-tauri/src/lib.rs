@@ -1,11 +1,15 @@
+pub mod budget_export;
 pub mod models;
 pub mod service;
 pub mod settings;
 pub mod watcher;
 
+use crate::budget_export::{
+    check_and_record_budget_alerts, evaluate_budget_now, export_report_to_path,
+};
 use crate::models::{
-    AppSettings, ModelUsage, OverviewResponse, ProjectUsage, SessionRow, SettingsResponse,
-    SyncSummary,
+    AppSettings, BudgetStatusResponse, ExportResult, ModelUsage, OverviewResponse, ProjectUsage,
+    SessionRow, SettingsResponse, SyncSummary,
 };
 use crate::service::UsageService;
 use crate::settings::{
@@ -20,6 +24,7 @@ use std::time::Duration;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
+use tauri_plugin_notification::NotificationExt;
 
 /// 防抖延迟（合并模型流式写入期间的高频文件事件）
 const WATCH_DEBOUNCE_MS: u64 = 1500;
@@ -43,6 +48,30 @@ fn show_main_window(app: &AppHandle) {
     }
 }
 
+/// 同步完成后检查预算上限并按周期去重发送系统桌面通知
+fn maybe_notify_budget(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let cfg = match state.settings.lock() {
+        Ok(g) => g.clone(),
+        Err(_) => return,
+    };
+    if !cfg.budget.enable_system_notification {
+        return;
+    }
+    let Ok(status) = evaluate_budget_now(&state.service, &cfg) else {
+        return;
+    };
+    let alerts = check_and_record_budget_alerts(&state.app_data_dir, &status, "zh-CN");
+    for alert in alerts {
+        let _ = app
+            .notification()
+            .builder()
+            .title(&alert.title)
+            .body(&alert.body)
+            .show();
+    }
+}
+
 /// 执行一次带并发保护的增量扫描并向前端推送同步完成事件
 fn run_sync_and_emit(app: &AppHandle, force_rebuild: bool) -> Result<SyncSummary, String> {
     let state = app.state::<AppState>();
@@ -59,6 +88,8 @@ fn run_sync_and_emit(app: &AppHandle, force_rebuild: bool) -> Result<SyncSummary
     };
     let summary = state.service.sync(&data_dir, force_rebuild)?;
     let _ = app.emit("usage-synced", &summary);
+    drop(_sync_guard);
+    maybe_notify_budget(app);
     Ok(summary)
 }
 
@@ -165,7 +196,46 @@ fn scan_and_sync(
         .service
         .sync(&data_dir, force_rebuild.unwrap_or(false))?;
     let _ = app.emit("usage-synced", &summary);
+    drop(_sync_guard);
+    maybe_notify_budget(&app);
     Ok(summary)
+}
+
+#[tauri::command]
+fn get_budget_status(state: State<AppState>) -> Result<BudgetStatusResponse, String> {
+    let cfg = state
+        .settings
+        .lock()
+        .map_err(|_| "读取设置锁失败".to_string())?
+        .clone();
+    evaluate_budget_now(&state.service, &cfg)
+}
+
+#[tauri::command]
+fn export_report(
+    state: State<AppState>,
+    start_date: Option<String>,
+    end_date: Option<String>,
+    format: String,
+    output_path: String,
+    lang: Option<String>,
+) -> Result<ExportResult, String> {
+    let pricing = {
+        let cfg = state
+            .settings
+            .lock()
+            .map_err(|_| "读取设置锁失败".to_string())?;
+        cfg.model_pricing.clone()
+    };
+    export_report_to_path(
+        &state.service,
+        &pricing,
+        start_date.as_deref(),
+        end_date.as_deref(),
+        &format,
+        PathBuf::from(output_path).as_path(),
+        lang.as_deref().unwrap_or("zh-CN"),
+    )
 }
 
 #[tauri::command]
@@ -295,6 +365,7 @@ fn reset_default_pricing() -> Vec<crate::models::ModelPricing> {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let app_data_dir = app
                 .path()
@@ -340,6 +411,8 @@ pub fn run() {
             get_settings,
             save_settings,
             reset_default_pricing,
+            get_budget_status,
+            export_report,
         ])
         .run(tauri::generate_context!())
         .expect("运行 Antigravity Usage Desktop 失败");

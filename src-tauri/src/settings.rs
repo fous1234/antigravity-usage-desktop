@@ -60,6 +60,7 @@ impl Default for AppSettings {
             show_estimated_cost: true,
             close_to_tray: true,
             auto_watch_enabled: true,
+            budget: crate::models::BudgetSettings::default(),
             model_pricing: default_model_pricing(),
         }
     }

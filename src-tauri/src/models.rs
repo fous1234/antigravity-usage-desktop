@@ -18,6 +18,43 @@ fn default_true() -> bool {
     true
 }
 
+fn default_budget_metric() -> String {
+    "none".to_string()
+}
+
+/// 本地预算软上限提醒配置
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BudgetSettings {
+    /// 每日上限指标："none" | "tokens" | "cost"
+    #[serde(default = "default_budget_metric")]
+    pub daily_metric: String,
+    /// 每日上限数值（<= 0 等价于禁用）
+    #[serde(default)]
+    pub daily_limit: f64,
+    /// 每月上限指标："none" | "tokens" | "cost"
+    #[serde(default = "default_budget_metric")]
+    pub monthly_metric: String,
+    /// 每月上限数值（<= 0 等价于禁用）
+    #[serde(default)]
+    pub monthly_limit: f64,
+    /// 达到 80% / 100% 时是否弹出系统原生桌面通知
+    #[serde(default = "default_true")]
+    pub enable_system_notification: bool,
+}
+
+impl Default for BudgetSettings {
+    fn default() -> Self {
+        Self {
+            daily_metric: "none".to_string(),
+            daily_limit: 0.0,
+            monthly_metric: "none".to_string(),
+            monthly_limit: 0.0,
+            enable_system_notification: true,
+        }
+    }
+}
+
 /// 应用持久化设置
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -34,6 +71,9 @@ pub struct AppSettings {
     /// 是否开启后台文件系统实时监听自动同步（默认开启）
     #[serde(default = "default_true")]
     pub auto_watch_enabled: bool,
+    /// 本地预算软上限配置
+    #[serde(default)]
+    pub budget: BudgetSettings,
     /// 静态模型单价表（允许用户自定义修改或新增）
     pub model_pricing: Vec<ModelPricing>,
 }
@@ -166,4 +206,38 @@ pub struct SessionRow {
     pub own_metrics: UsageMetrics,
     /// 展开后展示的子智能体与侧边追问列表
     pub children: Vec<SessionChildRow>,
+}
+
+/// 单个周期（日/月）的预算使用状态
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BudgetPeriodStatus {
+    pub enabled: bool,
+    /// "none" | "tokens" | "cost"
+    pub metric: String,
+    pub limit: f64,
+    pub used: f64,
+    /// 使用比例（0.0 ~ +inf）
+    pub ratio: f64,
+    /// "normal" | "warning" (>=80%) | "exceeded" (>=100%)
+    pub level: String,
+    /// 周期标识（日：YYYY-MM-DD，月：YYYY-MM）
+    pub period_key: String,
+}
+
+/// 日/月预算综合状态返回体
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BudgetStatusResponse {
+    pub daily: BudgetPeriodStatus,
+    pub monthly: BudgetPeriodStatus,
+}
+
+/// 报告导出结果
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportResult {
+    pub path: String,
+    pub format: String,
+    pub rows: usize,
 }

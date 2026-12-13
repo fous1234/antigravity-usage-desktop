@@ -393,6 +393,150 @@ fn debounced_watcher_coalesces_writes_and_syncs() {
 }
 
 #[test]
+fn budget_evaluation_and_deduplicated_alerts() {
+    use antigravity_usage_desktop_lib::budget_export::{
+        check_and_record_budget_alerts, evaluate_budget_on_date,
+    };
+    use antigravity_usage_desktop_lib::models::{AppSettings, BudgetSettings};
+    use chrono::NaiveDate;
+
+    let temp = tempdir().unwrap();
+    let data_dir = temp.path().join("antigravity");
+    let cache_db = temp.path().join("cache.db");
+    let app_data_dir = temp.path().join("app_data");
+
+    // 2026-12-13 UTC+8 当天消耗 850 tokens；本月 2026-12-01 还有 300 tokens（本月合计 1150）
+    write_transcript(
+        &data_dir,
+        "conv-budget-day",
+        &[
+            r#"{"type":"PLANNER_RESPONSE","created_at":"2026-12-13T02:00:00Z","model":"gemini-4-neon-medium","input_tokens":500,"cache_read_tokens":250,"output_tokens":100}"#,
+            r#"{"type":"PLANNER_RESPONSE","created_at":"2026-12-01T02:00:00Z","model":"gemini-4-neon-medium","input_tokens":200,"cache_read_tokens":50,"output_tokens":50}"#,
+        ],
+    );
+
+    let service = UsageService::with_timezone_offset(cache_db, 8 * 3600);
+    service.sync(&data_dir, false).unwrap();
+
+    let mut settings = AppSettings::default();
+    settings.budget = BudgetSettings {
+        daily_metric: "tokens".to_string(),
+        daily_limit: 1000.0, // 850 / 1000 = 85% -> warning
+        monthly_metric: "tokens".to_string(),
+        monthly_limit: 1000.0, // 1150 / 1000 = 115% -> exceeded
+        enable_system_notification: true,
+    };
+
+    let today = NaiveDate::from_ymd_opt(2026, 12, 13).unwrap();
+    let status = evaluate_budget_on_date(&service, &settings, today).unwrap();
+    assert_eq!(status.daily.level, "warning");
+    assert_eq!(status.daily.used as u64, 850);
+    assert_eq!(status.monthly.level, "exceeded");
+    assert_eq!(status.monthly.used as u64, 1150);
+
+    // 首次检查：日 warning + 月 exceeded 均触发
+    let first_alerts = check_and_record_budget_alerts(&app_data_dir, &status, "zh-CN");
+    assert_eq!(first_alerts.len(), 2);
+
+    // 同一天再次检查：完全去重，不再重复推送
+    let second_alerts = check_and_record_budget_alerts(&app_data_dir, &status, "zh-CN");
+    assert!(second_alerts.is_empty(), "同周期同级别不应重复推送");
+
+    // 降低日上限使当日升级为 exceeded：应仅补发日 exceeded 通知
+    settings.budget.daily_limit = 800.0;
+    let upgraded_status = evaluate_budget_on_date(&service, &settings, today).unwrap();
+    assert_eq!(upgraded_status.daily.level, "exceeded");
+    let third_alerts = check_and_record_budget_alerts(&app_data_dir, &upgraded_status, "zh-CN");
+    assert_eq!(third_alerts.len(), 1);
+    assert_eq!(third_alerts[0].period, "daily");
+    assert_eq!(third_alerts[0].level, "exceeded");
+}
+
+#[test]
+fn export_csv_with_bom_escaping_and_markdown_report() {
+    use antigravity_usage_desktop_lib::budget_export::export_report_to_path;
+
+    let temp = tempdir().unwrap();
+    let data_dir = temp.path().join("antigravity");
+    let cache_db = temp.path().join("cache.db");
+    fs::create_dir_all(&data_dir).unwrap();
+
+    // 构造含逗号和双引号的会话标题验证 RFC 4180 转义
+    let conn = Connection::open(data_dir.join("conversation_summaries.db")).unwrap();
+    conn.execute_batch(
+        r#"
+        PRAGMA journal_mode = WAL;
+        CREATE TABLE conversation_summaries (
+            conversation_id TEXT PRIMARY KEY,
+            title TEXT,
+            preview TEXT,
+            workspace_uris TEXT,
+            parent_conversation_id TEXT,
+            nesting_depth INTEGER,
+            agent_name TEXT,
+            last_modified_time TEXT
+        );
+        INSERT INTO conversation_summaries VALUES (
+            'conv-export-1', '修复 "CSV", 逗号转义', '', '["file:///D:/repo/demo-app"]', '', 0, '', '2026-12-13 02:00:00+00:00'
+        );
+        "#,
+    )
+    .unwrap();
+
+    write_transcript(
+        &data_dir,
+        "conv-export-1",
+        &[r#"{"type":"PLANNER_RESPONSE","created_at":"2026-12-13T02:00:00Z","model":"gemini-4-neon-medium","input_tokens":1000,"cache_read_tokens":4000,"output_tokens":500}"#],
+    );
+
+    let service = UsageService::with_timezone_offset(cache_db, 8 * 3600);
+    let pricing = default_model_pricing();
+    service.sync(&data_dir, false).unwrap();
+
+    // 1. 导出会话明细 CSV（校验 UTF-8 BOM 与 RFC 4180 转义）
+    let csv_path = temp.path().join("sessions.csv");
+    let csv_res = export_report_to_path(
+        &service,
+        &pricing,
+        None,
+        None,
+        "csv-sessions",
+        &csv_path,
+        "zh-CN",
+    )
+    .unwrap();
+    assert_eq!(csv_res.rows, 1);
+    let csv_raw = fs::read_to_string(&csv_path).unwrap();
+    assert!(csv_raw.starts_with('\u{FEFF}'), "CSV 必须以 UTF-8 BOM 开头");
+    assert!(
+        csv_raw.contains("\"修复 \"\"CSV\"\", 逗号转义\""),
+        "含逗号与双引号的标题应按 RFC 4180 正确转义，实际: {csv_raw}"
+    );
+    assert!(csv_raw.contains("demo-app"));
+    assert!(csv_raw.contains("5500"));
+
+    // 2. 导出 Markdown 完整报告（校验中英文输出结构）
+    let md_path = temp.path().join("report.md");
+    let md_res = export_report_to_path(
+        &service,
+        &pricing,
+        Some("2026-12-01"),
+        Some("2026-12-31"),
+        "markdown",
+        &md_path,
+        "zh-CN",
+    )
+    .unwrap();
+    assert_eq!(md_res.rows, 1);
+    let md_raw = fs::read_to_string(&md_path).unwrap();
+    assert!(md_raw.contains("# Antigravity 用量统计报告"));
+    assert!(md_raw.contains("2026-12-01 ~ 2026-12-31"));
+    assert!(md_raw.contains("| 总 Token | 5500 |"));
+    assert!(md_raw.contains("demo-app"));
+    assert!(md_raw.contains("gemini-4-neon-medium"));
+}
+
+#[test]
 #[ignore = "仅用于本机真实 Antigravity 数据只读联调验收"]
 fn real_local_antigravity_smoke_test() {
     let data_dir = antigravity_usage_desktop_lib::settings::default_antigravity_data_dir();
