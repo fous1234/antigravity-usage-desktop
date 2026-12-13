@@ -246,6 +246,27 @@ const zhCN = {
   paginationPerPage: "每页 {size} 条",
   paginationPrev: "上一页",
   paginationNext: "下一页",
+
+  // v0.4.0 Bento UI 视觉重构词条
+  navGroupAnalytics: "数据洞察",
+  navGroupSystem: "系统",
+  sidebarToggle: "展开/收起侧边栏",
+  datePickerTitle: "自定义日期区间",
+  datePickerStart: "开始日期",
+  datePickerEnd: "结束日期",
+  datePickerApply: "应用",
+  chartModeBar: "柱状图",
+  chartModeArea: "面积图",
+  overviewHeroTitle: "用量概览",
+  overviewHeroSub: "本地只读统计的 Token 消耗、缓存效率与趋势预览",
+  overviewBudgetCardTitle: "今日与预算状态",
+  overviewBudgetNotSet: "未配置预算上限",
+  overviewBudgetManage: "预算设置",
+  overviewBudgetDailyLabel: "今日预算",
+  overviewBudgetMonthlyLabel: "本月预算",
+  modelsVizTitle: "模型消耗分布",
+  modelsVizDonut: "占比环形图",
+  modelsVizRanking: "排行条",
 } as const;
 
 export type I18nKey = keyof typeof zhCN;
@@ -487,6 +508,27 @@ const enUS: Record<I18nKey, string> = {
   paginationPerPage: "{size} / page",
   paginationPrev: "Prev",
   paginationNext: "Next",
+
+  // v0.4.0 Bento UI Redesign strings
+  navGroupAnalytics: "Analytics",
+  navGroupSystem: "System",
+  sidebarToggle: "Toggle Sidebar",
+  datePickerTitle: "Custom Date Range",
+  datePickerStart: "Start Date",
+  datePickerEnd: "End Date",
+  datePickerApply: "Apply",
+  chartModeBar: "Bar",
+  chartModeArea: "Area",
+  overviewHeroTitle: "Usage Overview",
+  overviewHeroSub: "Local read-only token consumption, cache efficiency & sparklines",
+  overviewBudgetCardTitle: "Today & Budgets",
+  overviewBudgetNotSet: "No budget limit set",
+  overviewBudgetManage: "Manage Budgets",
+  overviewBudgetDailyLabel: "Daily Budget",
+  overviewBudgetMonthlyLabel: "Monthly Budget",
+  modelsVizTitle: "Model Distribution",
+  modelsVizDonut: "Donut",
+  modelsVizRanking: "Ranking",
 };
 
 interface I18nContextValue {

@@ -77,25 +77,25 @@ export function BillingTab({
 
   return (
     <div className="space-y-5">
-      {/* 顶部按日/按月切换栏 */}
+      {/* 顶部按日/按月胶囊切换 */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 bg-white dark:bg-slate-900">
+        <div className="inline-flex rounded-full border border-[var(--border)] p-0.5 bg-[var(--surface-muted)]">
           <button
             onClick={() => onPeriodChange("day")}
-            className={`px-3 py-1.5 text-xs rounded-md transition cursor-pointer ${
+            className={`px-3.5 py-1.5 text-xs rounded-full transition cursor-pointer ${
               period === "day"
-                ? "bg-indigo-600 text-white font-medium"
-                : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
+                ? "bg-[var(--surface)] text-[var(--fg)] font-medium shadow-xs"
+                : "text-[var(--fg-muted)] hover:text-[var(--fg)]"
             }`}
           >
             {t("billingPeriodDay")}
           </button>
           <button
             onClick={() => onPeriodChange("month")}
-            className={`px-3 py-1.5 text-xs rounded-md transition cursor-pointer ${
+            className={`px-3.5 py-1.5 text-xs rounded-full transition cursor-pointer ${
               period === "month"
-                ? "bg-indigo-600 text-white font-medium"
-                : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
+                ? "bg-[var(--surface)] text-[var(--fg)] font-medium shadow-xs"
+                : "text-[var(--fg-muted)] hover:text-[var(--fg)]"
             }`}
           >
             {t("billingPeriodMonth")}
@@ -104,14 +104,14 @@ export function BillingTab({
       </div>
 
       {!data || data.rows.length === 0 ? (
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-10 text-center text-slate-500">
+        <div className="bento-card p-12 text-center text-sm text-[var(--fg-muted)]">
           {t("billingEmpty")}
         </div>
       ) : (
         <>
-          {/* 账单汇总 KPI */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <SummaryCard
+          {/* 账单汇总 4 列 Bento 条带 */}
+          <div className="bento-card grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[var(--border)]">
+            <SummaryCell
               label={t("kpiTotalTokens")}
               value={formatTokens(data.summary.totalTokens)}
               sub={
@@ -120,16 +120,16 @@ export function BillingTab({
                   : `${formatExact(data.summary.calls)} calls`
               }
             />
-            <SummaryCard
+            <SummaryCell
               label={
                 period === "month"
                   ? t("billingKpiActiveMonths")
                   : t("billingKpiActiveDays")
               }
               value={formatExact(data.activePeriods)}
-              sub={formatPercent(data.summary.cacheHitRate)}
+              sub={`${t("colCacheHitRate")} ${formatPercent(data.summary.cacheHitRate)}`}
             />
-            <SummaryCard
+            <SummaryCell
               label={
                 period === "month"
                   ? t("billingKpiAvgMonthly")
@@ -138,7 +138,7 @@ export function BillingTab({
               value={formatTokens(data.avgTokensPerPeriod)}
               sub={showEstimatedCost ? formatUsd(data.avgCostPerPeriod) : "—"}
             />
-            <SummaryCard
+            <SummaryCell
               label={t("billingKpiPeakPeriod")}
               value={data.peakBucket ?? "—"}
               sub={
@@ -152,17 +152,17 @@ export function BillingTab({
           </div>
 
           {/* 周期明细表 */}
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-2">
-                <CalendarDays className="w-4 h-4 text-indigo-500" />
+          <div className="bento-card overflow-hidden">
+            <div className="px-5 py-4 border-b border-[var(--border)] flex items-center justify-between">
+              <h3 className="text-sm font-semibold flex items-center gap-2">
+                <CalendarDays className="w-4 h-4 text-[var(--fg-muted)]" />
                 {t("billingTitle", { count: data.rows.length })}
               </h3>
             </div>
 
             <div className="overflow-x-auto">
               <table className="w-full text-sm text-left">
-                <thead className="text-xs text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800">
+                <thead className="text-xs text-[var(--fg-muted)] bg-[var(--surface-muted)]/70 border-b border-[var(--border)]">
                   <tr>
                     <SortableTh
                       label={t("billingColPeriod")}
@@ -220,49 +220,49 @@ export function BillingTab({
                     )}
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                <tbody className="divide-y divide-[var(--border-subtle)]">
                   {sortedRows.map((row) => {
                     const delta = row.tokenDeltaRatio;
                     const deltaClass =
                       delta === null
-                        ? "text-slate-400"
+                        ? "text-[var(--fg-muted)]"
                         : delta > 0
-                          ? "text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/50"
+                          ? "text-rose-600 dark:text-rose-400 bg-rose-500/10"
                           : delta < 0
-                            ? "text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/50"
-                            : "text-slate-500 bg-slate-100 dark:bg-slate-800";
+                            ? "text-emerald-600 dark:text-emerald-400 bg-emerald-500/10"
+                            : "text-[var(--fg-muted)] bg-[var(--surface-muted)]";
 
                     return (
                       <tr
                         key={row.bucket}
-                        className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition"
+                        className="hover:bg-[var(--surface-muted)]/60 transition"
                       >
-                        <td className="py-3 px-4 font-mono text-xs font-medium text-slate-900 dark:text-slate-100">
+                        <td className="py-3.5 px-4 font-mono text-xs font-medium">
                           <div className="flex items-center gap-2">
                             <span>{row.bucket}</span>
                             {row.isPeak && (
-                              <span className="inline-flex items-center gap-0.5 text-[10px] font-sans px-1.5 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300">
+                              <span className="inline-flex items-center gap-0.5 text-[10px] font-sans px-2 py-0.5 rounded-full bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-950 font-medium">
                                 <Flame className="w-3 h-3" />
                                 {t("billingPeakBadge")}
                               </span>
                             )}
                           </div>
                         </td>
-                        <td className="py-3 px-3 text-right tabular-nums text-slate-600 dark:text-slate-300">
+                        <td className="py-3.5 px-3 text-right tabular-nums text-[var(--fg-muted)]">
                           {formatExact(row.sessionCount)}
                         </td>
-                        <td className="py-3 px-3 text-right tabular-nums text-slate-600 dark:text-slate-300">
+                        <td className="py-3.5 px-3 text-right tabular-nums text-[var(--fg-muted)]">
                           {formatExact(row.metrics.calls)}
                         </td>
                         <td
-                          className="py-3 px-3 text-right tabular-nums font-semibold text-slate-900 dark:text-white"
+                          className="py-3.5 px-3 text-right tabular-nums font-semibold"
                           title={formatExact(row.metrics.totalTokens)}
                         >
                           {formatTokens(row.metrics.totalTokens)}
                         </td>
-                        <td className="py-3 px-3 text-right tabular-nums">
+                        <td className="py-3.5 px-3 text-right tabular-nums">
                           {delta === null ? (
-                            <span className="text-xs text-slate-400">—</span>
+                            <span className="text-xs text-[var(--fg-muted)]">—</span>
                           ) : (
                             <span
                               className={`inline-block text-[11px] font-medium px-2 py-0.5 rounded-full ${deltaClass}`}
@@ -271,21 +271,23 @@ export function BillingTab({
                             </span>
                           )}
                         </td>
-                        <td className="py-3 px-3 text-right tabular-nums text-slate-600 dark:text-slate-300">
+                        <td className="py-3.5 px-3 text-right tabular-nums text-sky-600 dark:text-sky-400">
                           {formatTokens(row.metrics.inputTokens)}
                         </td>
-                        <td className="py-3 px-3 text-right tabular-nums text-indigo-600 dark:text-indigo-400">
+                        <td className="py-3.5 px-3 text-right tabular-nums text-[var(--fg-muted)]">
                           {formatTokens(row.metrics.cacheReadTokens)}
                         </td>
-                        <td className="py-3 px-3 text-right tabular-nums text-emerald-600 dark:text-emerald-400">
+                        <td className="py-3.5 px-3 text-right tabular-nums text-teal-600 dark:text-teal-400">
                           {formatTokens(row.metrics.outputTokens)}
                         </td>
-                        <td className="py-3 px-3 text-right tabular-nums font-medium text-slate-700 dark:text-slate-200">
+                        <td className="py-3.5 px-3 text-right tabular-nums font-medium">
                           {formatPercent(row.metrics.cacheHitRate)}
                         </td>
                         {showEstimatedCost && (
-                          <td className="py-3 px-4 text-right tabular-nums font-medium text-amber-600 dark:text-amber-400">
-                            {formatUsd(row.metrics.estimatedCostUsd)}
+                          <td className="py-3.5 px-4 text-right tabular-nums">
+                            <span className="inline-block px-2 py-0.5 rounded-full border border-[var(--border)] bg-[var(--surface-muted)] text-xs font-medium">
+                              {formatUsd(row.metrics.estimatedCostUsd)}
+                            </span>
                           </td>
                         )}
                       </tr>
@@ -301,7 +303,7 @@ export function BillingTab({
   );
 }
 
-function SummaryCard({
+function SummaryCell({
   label,
   value,
   sub,
@@ -311,12 +313,12 @@ function SummaryCard({
   sub: string;
 }) {
   return (
-    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
-      <div className="text-xs text-slate-500 dark:text-slate-400">{label}</div>
-      <div className="text-xl font-bold text-slate-900 dark:text-white tabular-nums mt-1">
+    <div className="p-4.5">
+      <div className="text-[11px] font-medium text-[var(--fg-muted)]">{label}</div>
+      <div className="text-xl font-bold tracking-tight tabular-nums mt-1">
         {value}
       </div>
-      <div className="text-xs text-slate-400 mt-1 truncate tabular-nums">
+      <div className="text-[11px] text-[var(--fg-muted)] mt-1 truncate tabular-nums">
         {sub}
       </div>
     </div>
@@ -339,7 +341,7 @@ function SortableTh({
   return (
     <th
       onClick={onClick}
-      className={`py-3 ${align === "left" ? "px-4 text-left" : "px-3 text-right"} font-medium cursor-pointer select-none hover:text-slate-900 dark:hover:text-white transition`}
+      className={`py-3 ${align === "left" ? "px-4 text-left" : "px-3 text-right"} font-medium cursor-pointer select-none hover:text-[var(--fg)] transition`}
     >
       <span
         className={`inline-flex items-center gap-1 ${
@@ -349,9 +351,9 @@ function SortableTh({
         {label}
         {active ? (
           asc ? (
-            <ArrowUp className="w-3 h-3 text-indigo-500" />
+            <ArrowUp className="w-3 h-3" />
           ) : (
-            <ArrowDown className="w-3 h-3 text-indigo-500" />
+            <ArrowDown className="w-3 h-3" />
           )
         ) : (
           <ArrowUpDown className="w-3 h-3 opacity-35" />

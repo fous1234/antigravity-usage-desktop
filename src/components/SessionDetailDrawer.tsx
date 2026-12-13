@@ -79,15 +79,15 @@ export function SessionDetailDrawer({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-slate-950/40 backdrop-blur-[1px]"
+      className="fixed inset-0 z-50 flex justify-end bg-zinc-950/40 backdrop-blur-[2px]"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-2xl h-full bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col"
+        className="w-full max-w-2xl h-full bg-[var(--surface)] border-l border-[var(--border)] shadow-2xl flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         {/* 抽屉顶部栏 */}
-        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-start justify-between gap-3">
+        <div className="px-5 py-4 border-b border-[var(--border)] flex items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="text-xs font-medium text-indigo-600 dark:text-indigo-400">
               {t("drawerTitle")}

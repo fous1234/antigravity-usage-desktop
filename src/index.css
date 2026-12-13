@@ -2,9 +2,68 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+:root {
+  --canvas: #f4f4f6;
+  --surface: #ffffff;
+  --surface-muted: #f7f7f9;
+  --border: #e6e6ea;
+  --border-subtle: #efeff2;
+  --fg: #09090b;
+  --fg-muted: #64646c;
+  --accent-bg: #111113;
+  --accent-fg: #ffffff;
+}
+
+.dark {
+  --canvas: #09090b;
+  --surface: #111114;
+  --surface-muted: #18181c;
+  --border: #26262b;
+  --border-subtle: #1f1f24;
+  --fg: #fafafa;
+  --fg-muted: #9898a2;
+  --accent-bg: #f4f4f5;
+  --accent-fg: #09090b;
+}
+
 @layer base {
-  body {
-    @apply bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 select-none;
-    font-family: "Segoe UI", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
+  html {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
+
+  body {
+    background-color: var(--canvas);
+    color: var(--fg);
+    @apply select-none;
+    font-family: "Inter", "Segoe UI", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
+  }
+}
+
+.bento-card {
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  @apply rounded-2xl shadow-[0_1px_2px_rgba(0,0,0,0.03)];
+}
+
+.bento-subcard {
+  background-color: var(--surface-muted);
+  border: 1px solid var(--border);
+  @apply rounded-xl;
+}
+
+/* 轻量精致滚动条 */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--fg-muted) 28%, transparent);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--fg-muted) 48%, transparent);
 }
