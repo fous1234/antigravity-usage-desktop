@@ -209,6 +209,44 @@ export function SettingsTab({ settingsRes, onSaved, onForceRebuild }: Props) {
             className="w-4 h-4 accent-indigo-600 cursor-pointer"
           />
         </div>
+
+        <div className="flex items-center justify-between gap-4 pt-3 border-t border-slate-100 dark:border-slate-800">
+          <div>
+            <div className="text-sm text-slate-800 dark:text-slate-200">
+              后台文件系统实时监听
+            </div>
+            <div className="text-xs text-slate-500">
+              新对话落盘后防抖自动增量同步并刷新看板，无需手动点击刷新
+            </div>
+          </div>
+          <input
+            type="checkbox"
+            checked={draft.autoWatchEnabled}
+            onChange={(e) =>
+              setDraft({ ...draft, autoWatchEnabled: e.target.checked })
+            }
+            className="w-4 h-4 accent-indigo-600 cursor-pointer"
+          />
+        </div>
+
+        <div className="flex items-center justify-between gap-4 pt-3 border-t border-slate-100 dark:border-slate-800">
+          <div>
+            <div className="text-sm text-slate-800 dark:text-slate-200">
+              关闭窗口时最小化到系统托盘
+            </div>
+            <div className="text-xs text-slate-500">
+              点击右上角关闭按钮后隐藏至托盘继续后台监听，可在托盘菜单彻底退出
+            </div>
+          </div>
+          <input
+            type="checkbox"
+            checked={draft.closeToTray}
+            onChange={(e) =>
+              setDraft({ ...draft, closeToTray: e.target.checked })
+            }
+            className="w-4 h-4 accent-indigo-600 cursor-pointer"
+          />
+        </div>
       </div>
 
       {/* 静态模型单价表 */}

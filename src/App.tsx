@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import {
   BarChart3,
   Cpu,
@@ -121,6 +122,23 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // 监听后端文件实时同步事件（防抖触发或托盘手动刷新）
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    listen<SyncSummary>("usage-synced", (event) => {
+      setSyncInfo(event.payload);
+    })
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(() => {
+        // 非 Tauri 预览环境静默跳过
+      });
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, []);
+
   // 筛选条件变化时直接查本地缓存库（无需重扫磁盘）
   useEffect(() => {
     if (syncInfo) {
@@ -177,6 +195,12 @@ export default function App() {
 
         {/* 底部同步状态摘要 */}
         <div className="pt-4 border-t border-slate-100 dark:border-slate-800 text-[11px] text-slate-400 space-y-1 px-2">
+          {settingsRes?.settings.autoWatchEnabled && (
+            <div className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400 mb-1">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+              后台实时监听中
+            </div>
+          )}
           {syncInfo ? (
             <>
               <div>

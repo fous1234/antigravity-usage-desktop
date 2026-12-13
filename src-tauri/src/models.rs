@@ -14,6 +14,10 @@ pub struct ModelPricing {
     pub output_per_million: f64,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 /// 应用持久化设置
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -24,6 +28,12 @@ pub struct AppSettings {
     pub theme: String,
     /// 是否在看板中显示参考费用估算
     pub show_estimated_cost: bool,
+    /// 关闭主窗口时是否最小化到系统托盘（默认开启）
+    #[serde(default = "default_true")]
+    pub close_to_tray: bool,
+    /// 是否开启后台文件系统实时监听自动同步（默认开启）
+    #[serde(default = "default_true")]
+    pub auto_watch_enabled: bool,
     /// 静态模型单价表（允许用户自定义修改或新增）
     pub model_pricing: Vec<ModelPricing>,
 }
