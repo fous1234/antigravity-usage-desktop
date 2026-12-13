@@ -35,6 +35,7 @@ import {
   ModelUsage,
   OverviewResponse,
   ProjectUsage,
+  QuotaSummaryResponse,
   SessionRow,
   SettingsResponse,
   SyncSummary,
@@ -95,6 +96,9 @@ function AppShell({
   const [models, setModels] = useState<ModelUsage[]>([]);
   const [sessions, setSessions] = useState<SessionRow[]>([]);
   const [budgetStatus, setBudgetStatus] = useState<BudgetStatusResponse | null>(
+    null,
+  );
+  const [quotaSummary, setQuotaSummary] = useState<QuotaSummaryResponse | null>(
     null,
   );
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
@@ -239,13 +243,14 @@ function AppShell({
     }
     const { start, end } = getRange();
     try {
-      const [ov, bi, pr, mo, se, bg] = await Promise.all([
+      const [ov, bi, pr, mo, se, bg, qt] = await Promise.all([
         api.getOverview(start, end, granularity),
         api.getBillingBreakdown(start, end, billingPeriod),
         api.getProjectBreakdown(start, end),
         api.getModelBreakdown(start, end),
         api.getSessions(start, end, sessionSearch || null, sessionSort),
         api.getBudgetStatus(),
+        api.getQuotaSummary(start, end),
       ]);
       setOverview(ov);
       setBilling(bi);
@@ -253,6 +258,7 @@ function AppShell({
       setModels(mo);
       setSessions(se);
       setBudgetStatus(bg);
+      setQuotaSummary(qt);
       setError(null);
     } catch (e) {
       setError(t("errReadStats", { err: String(e) }));
@@ -843,15 +849,18 @@ function AppShell({
               onGranularityChange={setGranularity}
               showEstimatedCost={showEstimatedCost}
               budgetStatus={budgetStatus}
+              quotaSummary={quotaSummary}
               onGoSettings={() => setTab("settings")}
             />
           )}
           {tab === "billing" && (
             <BillingTab
               data={billing}
+              quotaSummary={quotaSummary}
               period={billingPeriod}
               onPeriodChange={setBillingPeriod}
               showEstimatedCost={showEstimatedCost}
+              onGoSettings={() => setTab("settings")}
             />
           )}
           {tab === "projects" && (
@@ -886,6 +895,7 @@ function AppShell({
           {tab === "settings" && (
             <SettingsTab
               settingsRes={settingsRes}
+              quotaCalibration={quotaSummary?.calibration ?? null}
               onLanguagePreview={(l) => onPreviewLang(l)}
               onSaved={async (res, resyncNeeded) => {
                 setSettingsRes(res);
@@ -897,7 +907,7 @@ function AppShell({
                 }
               }}
               onForceRebuild={() => runSync(true)}
-              appVersion="0.4.2"
+              appVersion="0.5.0"
               updateChecking={updateChecking}
               updateInstalling={updateInstalling}
               updateAvailableVersion={pendingUpdate?.version ?? null}

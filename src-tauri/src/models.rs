@@ -26,6 +26,35 @@ fn default_language() -> String {
     "zh-CN".to_string()
 }
 
+fn default_quota_metric() -> String {
+    "cost".to_string()
+}
+
+/// 本地 5 小时窗口与自然周参考额度配置（纯本地估算，非官方配额）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuotaSettings {
+    /// 折算口径："cost"（默认，参考估算费用 USD）| "tokens"（总 Token）
+    #[serde(default = "default_quota_metric")]
+    pub metric: String,
+    /// 单次 5 小时参考满额（<= 0 表示未配置）
+    #[serde(default, rename = "window5hLimit")]
+    pub window_5h_limit: f64,
+    /// 自然周参考满额（<= 0 表示未配置）
+    #[serde(default)]
+    pub weekly_limit: f64,
+}
+
+impl Default for QuotaSettings {
+    fn default() -> Self {
+        Self {
+            metric: default_quota_metric(),
+            window_5h_limit: 0.0,
+            weekly_limit: 0.0,
+        }
+    }
+}
+
 /// 本地预算软上限提醒配置
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -90,6 +119,9 @@ pub struct AppSettings {
     /// 本地预算软上限配置
     #[serde(default)]
     pub budget: BudgetSettings,
+    /// 本地 5 小时与自然周参考额度配置
+    #[serde(default)]
+    pub quota: QuotaSettings,
     /// 静态模型单价表（允许用户自定义修改或新增）
     pub model_pricing: Vec<ModelPricing>,
 }
@@ -335,4 +367,112 @@ pub struct BillingSummaryResponse {
     pub peak_cost_usd: f64,
     /// 按周期倒序排列（最新日期/月份在前）
     pub rows: Vec<BillingPeriodRow>,
+}
+
+/// 单个活动触发式 5 小时窗口明细
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuotaWindowItem {
+    pub start_at: String,
+    pub end_at: String,
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub is_active: bool,
+    pub calls: u64,
+    pub total_tokens: u64,
+    pub estimated_cost_usd: f64,
+    pub used_value: f64,
+    pub ratio: Option<f64>,
+}
+
+/// 当前活跃 5 小时窗口状态
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CurrentQuotaWindow {
+    pub active: bool,
+    pub start_at: Option<String>,
+    pub end_at: Option<String>,
+    pub remaining_seconds: u64,
+    pub calls: u64,
+    pub total_tokens: u64,
+    pub estimated_cost_usd: f64,
+    pub used_value: f64,
+    pub ratio: Option<f64>,
+}
+
+/// 今日累计 5 小时参考额度状态（支持单日多窗口累加超过 100%）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TodayQuotaStatus {
+    pub date: String,
+    pub window_count: u64,
+    pub calls: u64,
+    pub total_tokens: u64,
+    pub estimated_cost_usd: f64,
+    pub used_value: f64,
+    pub ratio: Option<f64>,
+}
+
+/// 当前自然周参考额度状态（周一至周日，按本机时区）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WeeklyQuotaStatus {
+    pub week_key: String,
+    pub start_date: String,
+    pub end_date: String,
+    pub calls: u64,
+    pub total_tokens: u64,
+    pub estimated_cost_usd: f64,
+    pub used_value: f64,
+    pub ratio: Option<f64>,
+}
+
+/// 历史峰值一键校准建议（同时提供估算费用与总 Token 两种口径峰值）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuotaCalibrationSuggestion {
+    #[serde(rename = "peakWindow5hCostUsd")]
+    pub peak_window_5h_cost_usd: f64,
+    #[serde(rename = "peakWindow5hTokens")]
+    pub peak_window_5h_tokens: u64,
+    #[serde(rename = "peakWindow5hRange")]
+    pub peak_window_5h_range: Option<String>,
+    pub peak_weekly_cost_usd: f64,
+    pub peak_weekly_tokens: u64,
+    pub peak_week_key: Option<String>,
+}
+
+/// 按自然日汇总的 5 小时参考额度行
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DailyQuotaRow {
+    pub date: String,
+    pub window_count: u64,
+    pub calls: u64,
+    pub total_tokens: u64,
+    pub estimated_cost_usd: f64,
+    pub used_value: f64,
+    pub ratio: Option<f64>,
+}
+
+/// 5 小时窗口与自然周参考额度综合响应体
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuotaSummaryResponse {
+    /// "cost" | "tokens"
+    pub metric: String,
+    #[serde(rename = "window5hLimit")]
+    pub window_5h_limit: f64,
+    pub weekly_limit: f64,
+    #[serde(rename = "window5hConfigured")]
+    pub window_5h_configured: bool,
+    pub weekly_configured: bool,
+    pub current_window: CurrentQuotaWindow,
+    pub today: TodayQuotaStatus,
+    pub current_week: WeeklyQuotaStatus,
+    pub calibration: QuotaCalibrationSuggestion,
+    /// 所选日期区间内按日倒序的 5 小时额度累计
+    pub daily_quota: Vec<DailyQuotaRow>,
+    /// 所选日期区间内按时间倒序的 5 小时窗口明细
+    pub recent_windows: Vec<QuotaWindowItem>,
 }

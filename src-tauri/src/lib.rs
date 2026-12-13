@@ -10,8 +10,8 @@ use crate::budget_export::{
 };
 use crate::models::{
     AppSettings, BillingSummaryResponse, BudgetStatusResponse, ExportResult, ModelUsage,
-    OverviewResponse, ProjectDetailResponse, ProjectUsage, SessionDetailResponse, SessionRow,
-    SettingsResponse, SyncSummary,
+    OverviewResponse, ProjectDetailResponse, ProjectUsage, QuotaSummaryResponse,
+    SessionDetailResponse, SessionRow, SettingsResponse, SyncSummary,
 };
 use crate::service::{validate_session_log_path, UsageService};
 use crate::settings::{
@@ -332,6 +332,27 @@ fn get_billing_breakdown(
 }
 
 #[tauri::command]
+fn get_quota_summary(
+    state: State<AppState>,
+    start_date: Option<String>,
+    end_date: Option<String>,
+) -> Result<QuotaSummaryResponse, String> {
+    let (quota, pricing) = {
+        let cfg = state
+            .settings
+            .lock()
+            .map_err(|_| "读取设置锁失败".to_string())?;
+        (cfg.quota.clone(), cfg.model_pricing.clone())
+    };
+    state.service.get_quota_summary(
+        start_date.as_deref(),
+        end_date.as_deref(),
+        &quota,
+        &pricing,
+    )
+}
+
+#[tauri::command]
 fn get_project_breakdown(
     state: State<AppState>,
     start_date: Option<String>,
@@ -609,6 +630,7 @@ pub fn run() {
             scan_and_sync,
             get_overview,
             get_billing_breakdown,
+            get_quota_summary,
             get_project_breakdown,
             get_project_detail,
             get_model_breakdown,

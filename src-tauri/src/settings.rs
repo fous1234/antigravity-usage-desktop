@@ -65,6 +65,7 @@ impl Default for AppSettings {
             start_minimized: true,
             auto_check_updates: true,
             budget: crate::models::BudgetSettings::default(),
+            quota: crate::models::QuotaSettings::default(),
             model_pricing: default_model_pricing(),
         }
     }

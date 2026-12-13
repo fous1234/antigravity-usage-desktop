@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import {
   Activity,
   ArrowRight,
+  Clock,
   Coins,
   Cpu,
   Database,
@@ -24,12 +25,15 @@ import {
 import {
   BudgetPeriodStatus,
   BudgetStatusResponse,
+  formatDurationShort,
   formatExact,
   formatPercent,
+  formatQuotaPercent,
   formatTokens,
   formatUsd,
   Granularity,
   OverviewResponse,
+  QuotaSummaryResponse,
 } from "../types";
 import { useI18n } from "../i18n";
 
@@ -39,6 +43,7 @@ interface Props {
   onGranularityChange: (g: Granularity) => void;
   showEstimatedCost: boolean;
   budgetStatus: BudgetStatusResponse | null;
+  quotaSummary: QuotaSummaryResponse | null;
   onGoSettings: () => void;
 }
 
@@ -50,9 +55,11 @@ export function OverviewTab({
   onGranularityChange,
   showEstimatedCost,
   budgetStatus,
+  quotaSummary,
   onGoSettings,
 }: Props) {
-  const { t } = useI18n();
+  const { lang, t } = useI18n();
+  const isEn = lang === "en-US";
   const [chartMode, setChartMode] = useState<ChartMode>("bar");
 
   const sparkSeries = useMemo(() => {
@@ -178,8 +185,8 @@ export function OverviewTab({
         </div>
 
         {/* 右侧今日与预算状态聚焦栏 */}
-        <div className="border-t lg:border-t-0 lg:border-l border-[var(--border)] bg-[var(--surface-muted)]/60 p-5 flex flex-col justify-between gap-4">
-          <div className="space-y-4">
+        <div className="border-t lg:border-t-0 lg:border-l border-[var(--border)] bg-[var(--surface-muted)]/60 p-4.5 flex flex-col justify-between gap-3">
+          <div className="space-y-2.5">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 text-xs font-semibold">
                 <span className="w-6 h-6 rounded-full bg-zinc-900/8 dark:bg-zinc-100/10 flex items-center justify-center">
@@ -187,52 +194,184 @@ export function OverviewTab({
                 </span>
                 {t("overviewBudgetCardTitle")}
               </div>
-              <span className="inline-flex items-center gap-1 text-[11px] text-emerald-600 dark:text-emerald-400">
+              <span
+                className="inline-flex items-center gap-1 text-[10px] text-emerald-600 dark:text-emerald-400"
+                title={t("quotaLocalEstimateBadge")}
+              >
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
                 Local
               </span>
             </div>
 
             {/* 两个紧凑统计瓷砖 */}
-            <div className="grid grid-cols-2 gap-2.5">
-              <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5">
-                <div className="text-[11px] text-[var(--fg-muted)]">
+            <div className="grid grid-cols-2 gap-2">
+              <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
+                <div className="text-[10px] text-[var(--fg-muted)]">
                   {t("colRootSessions")}
                 </div>
-                <div className="text-base font-bold tabular-nums mt-0.5">
+                <div className="text-sm font-bold tabular-nums mt-0.5">
                   {formatExact(sessionCount)}
                 </div>
               </div>
-              <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5">
-                <div className="text-[11px] text-[var(--fg-muted)]">
+              <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
+                <div className="text-[10px] text-[var(--fg-muted)]">
                   {t("billingKpiActiveDays")}
                 </div>
-                <div className="text-base font-bold tabular-nums mt-0.5">
+                <div className="text-sm font-bold tabular-nums mt-0.5">
                   {formatExact(activeDays)}
                 </div>
               </div>
             </div>
 
-            {/* 预算进度条 */}
-            <div className="space-y-2.5">
-              <BudgetMiniRow
-                label={t("overviewBudgetDailyLabel")}
-                item={budgetStatus?.daily}
-                emptyLabel={t("overviewBudgetNotSet")}
-              />
-              <BudgetMiniRow
-                label={t("overviewBudgetMonthlyLabel")}
-                item={budgetStatus?.monthly}
-                emptyLabel={t("overviewBudgetNotSet")}
-              />
-            </div>
+            {/* 5 小时与自然周参考额度区块 */}
+            {quotaSummary && (
+              <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2.5 space-y-2">
+                {/* 当前 5h 窗口 */}
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-1 text-[11px]">
+                    <span className="text-[var(--fg-muted)] inline-flex items-center gap-1">
+                      <Clock className="w-3 h-3" />
+                      {t("quotaCurrent5hLabel")}
+                    </span>
+                    <span className="font-semibold tabular-nums">
+                      {quotaSummary.window5hConfigured
+                        ? formatQuotaPercent(quotaSummary.currentWindow.ratio)
+                        : quotaSummary.metric === "cost"
+                          ? formatUsd(quotaSummary.currentWindow.estimatedCostUsd)
+                          : formatTokens(quotaSummary.currentWindow.totalTokens)}
+                    </span>
+                  </div>
+                  {quotaSummary.window5hConfigured && (
+                    <div className="h-1.5 w-full rounded-full bg-[var(--surface-muted)] overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all ${
+                          (quotaSummary.currentWindow.ratio ?? 0) >= 1
+                            ? "bg-rose-500"
+                            : (quotaSummary.currentWindow.ratio ?? 0) >= 0.8
+                              ? "bg-amber-500"
+                              : "bg-zinc-900 dark:bg-zinc-100"
+                        }`}
+                        style={{
+                          width: `${Math.min(
+                            100,
+                            Math.round((quotaSummary.currentWindow.ratio ?? 0) * 100),
+                          )}%`,
+                        }}
+                      />
+                    </div>
+                  )}
+                  <div className="text-[10px] text-[var(--fg-muted)] flex items-center justify-between gap-1 tabular-nums">
+                    <span className="truncate">
+                      {quotaSummary.currentWindow.active
+                        ? t("quotaResetIn", {
+                            time: formatDurationShort(
+                              quotaSummary.currentWindow.remainingSeconds,
+                              isEn,
+                            ),
+                          })
+                        : t("quotaIdleHint")}
+                    </span>
+                    {!quotaSummary.window5hConfigured && (
+                      <span className="shrink-0 text-[var(--fg-muted)]/75">
+                        {t("quotaNotConfigured")}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {/* 今日累计 5h 额度 + 本周参考额度 */}
+                <div className="pt-1.5 border-t border-[var(--border-subtle)] space-y-1.5">
+                  <div className="flex items-center justify-between gap-1 text-[11px] tabular-nums">
+                    <span className="text-[var(--fg-muted)]">
+                      {t("quotaToday5hLabel")}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {quotaSummary.today.windowCount > 0 && (
+                        <span className="text-[10px] text-[var(--fg-muted)]">
+                          {t("quotaWindowsCount", {
+                            count: quotaSummary.today.windowCount,
+                          })}
+                        </span>
+                      )}
+                      <span
+                        className={`font-semibold ${
+                          (quotaSummary.today.ratio ?? 0) >= 1
+                            ? "text-amber-600 dark:text-amber-400"
+                            : ""
+                        }`}
+                      >
+                        {quotaSummary.window5hConfigured
+                          ? formatQuotaPercent(quotaSummary.today.ratio)
+                          : quotaSummary.metric === "cost"
+                            ? formatUsd(quotaSummary.today.estimatedCostUsd)
+                            : formatTokens(quotaSummary.today.totalTokens)}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-1 text-[11px] tabular-nums">
+                      <span className="text-[var(--fg-muted)]">
+                        {t("quotaWeeklyLabel")}
+                      </span>
+                      <span className="font-semibold">
+                        {quotaSummary.weeklyConfigured
+                          ? formatQuotaPercent(quotaSummary.currentWeek.ratio)
+                          : quotaSummary.metric === "cost"
+                            ? formatUsd(quotaSummary.currentWeek.estimatedCostUsd)
+                            : formatTokens(quotaSummary.currentWeek.totalTokens)}
+                      </span>
+                    </div>
+                    {quotaSummary.weeklyConfigured && (
+                      <div className="h-1.5 w-full rounded-full bg-[var(--surface-muted)] overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all ${
+                            (quotaSummary.currentWeek.ratio ?? 0) >= 1
+                              ? "bg-rose-500"
+                              : (quotaSummary.currentWeek.ratio ?? 0) >= 0.8
+                                ? "bg-amber-500"
+                                : "bg-sky-600 dark:bg-sky-400"
+                          }`}
+                          style={{
+                            width: `${Math.min(
+                              100,
+                              Math.round((quotaSummary.currentWeek.ratio ?? 0) * 100),
+                            )}%`,
+                          }}
+                        />
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* 已启用的日/月预算进度条（未启用时不占用额外高度） */}
+            {(budgetStatus?.daily.enabled || budgetStatus?.monthly.enabled) && (
+              <div className="space-y-2">
+                {budgetStatus?.daily.enabled && (
+                  <BudgetMiniRow
+                    label={t("overviewBudgetDailyLabel")}
+                    item={budgetStatus.daily}
+                    emptyLabel={t("overviewBudgetNotSet")}
+                  />
+                )}
+                {budgetStatus?.monthly.enabled && (
+                  <BudgetMiniRow
+                    label={t("overviewBudgetMonthlyLabel")}
+                    item={budgetStatus.monthly}
+                    emptyLabel={t("overviewBudgetNotSet")}
+                  />
+                )}
+              </div>
+            )}
           </div>
 
           <button
             onClick={onGoSettings}
             className="w-full py-2 px-3.5 rounded-full bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200 text-xs font-medium flex items-center justify-between transition cursor-pointer"
           >
-            <span>{t("overviewBudgetManage")}</span>
+            <span>{t("quotaManageBtn")}</span>
             <ArrowRight className="w-3.5 h-3.5" />
           </button>
         </div>
