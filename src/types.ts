@@ -1,0 +1,189 @@
+import { invoke } from "@tauri-apps/api/core";
+
+export interface ModelPricing {
+  modelPattern: string;
+  inputPerMillion: number;
+  cacheReadPerMillion: number;
+  outputPerMillion: number;
+}
+
+export interface AppSettings {
+  customDataDir: string | null;
+  theme: "system" | "light" | "dark" | string;
+  showEstimatedCost: boolean;
+  modelPricing: ModelPricing[];
+}
+
+export interface SettingsResponse {
+  settings: AppSettings;
+  defaultDataDir: string;
+  effectiveDataDir: string;
+  dataDirValid: boolean;
+  hasMetadataDb: boolean;
+}
+
+export interface SyncSummary {
+  totalFiles: number;
+  parsedFiles: number;
+  skippedFiles: number;
+  removedFiles: number;
+  skippedBadLines: number;
+  metadataAvailable: boolean;
+  elapsedMs: number;
+  dataDir: string;
+}
+
+export interface UsageMetrics {
+  calls: number;
+  inputTokens: number;
+  cacheReadTokens: number;
+  totalInputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  cacheHitRate: number;
+  estimatedCostUsd: number;
+  toolCalls: number;
+}
+
+export interface TrendPoint {
+  bucket: string;
+  inputTokens: number;
+  cacheReadTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  calls: number;
+  estimatedCostUsd: number;
+}
+
+export interface OverviewResponse {
+  summary: UsageMetrics;
+  sessionCount: number;
+  activeDays: number;
+  trend: TrendPoint[];
+}
+
+export interface ProjectUsage {
+  projectName: string;
+  projectPath: string;
+  sessionCount: number;
+  metrics: UsageMetrics;
+}
+
+export interface ModelUsage {
+  model: string;
+  metrics: UsageMetrics;
+  pricingMatched: boolean;
+}
+
+export interface SessionChildRow {
+  conversationId: string;
+  agentName: string;
+  isSideQuestion: boolean;
+  nestingDepth: number;
+  models: string[];
+  lastActiveAt: string;
+  metrics: UsageMetrics;
+}
+
+export interface SessionRow {
+  conversationId: string;
+  title: string;
+  projectName: string;
+  projectPath: string;
+  models: string[];
+  lastActiveAt: string;
+  subagentCount: number;
+  sideQuestionCount: number;
+  totalMetrics: UsageMetrics;
+  ownMetrics: UsageMetrics;
+  children: SessionChildRow[];
+}
+
+export type DatePreset = "today" | "7d" | "30d" | "all" | "custom";
+export type Granularity = "day" | "week" | "month";
+
+/** 后端 Tauri Command 强类型封装 */
+export const api = {
+  scanAndSync: (forceRebuild = false) =>
+    invoke<SyncSummary>("scan_and_sync", { forceRebuild }),
+  getOverview: (
+    startDate: string | null,
+    endDate: string | null,
+    granularity: Granularity,
+  ) =>
+    invoke<OverviewResponse>("get_overview", {
+      startDate,
+      endDate,
+      granularity,
+    }),
+  getProjectBreakdown: (startDate: string | null, endDate: string | null) =>
+    invoke<ProjectUsage[]>("get_project_breakdown", { startDate, endDate }),
+  getModelBreakdown: (startDate: string | null, endDate: string | null) =>
+    invoke<ModelUsage[]>("get_model_breakdown", { startDate, endDate }),
+  getSessions: (
+    startDate: string | null,
+    endDate: string | null,
+    search: string | null,
+    sortBy: "time" | "tokens",
+  ) =>
+    invoke<SessionRow[]>("get_sessions", {
+      startDate,
+      endDate,
+      search,
+      sortBy,
+    }),
+  getSettings: () => invoke<SettingsResponse>("get_settings"),
+  saveSettings: (newSettings: AppSettings) =>
+    invoke<SettingsResponse>("save_settings", { newSettings }),
+  resetDefaultPricing: () => invoke<ModelPricing[]>("reset_default_pricing"),
+};
+
+/** 格式化 Token 数量（大数自动缩写为 K / M / B） */
+export function formatTokens(n: number): string {
+  if (n >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(2)}B`;
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
+  if (n >= 10_000) return `${(n / 1_000).toFixed(1)}K`;
+  return n.toLocaleString("zh-CN");
+}
+
+export function formatExact(n: number): string {
+  return n.toLocaleString("zh-CN");
+}
+
+export function formatPercent(ratio: number): string {
+  return `${(ratio * 100).toFixed(1)}%`;
+}
+
+export function formatUsd(amount: number): string {
+  if (amount === 0) return "$0.00";
+  if (amount < 0.01) return `$${amount.toFixed(4)}`;
+  return `$${amount.toFixed(2)}`;
+}
+
+/** 按本机本地时区返回 YYYY-MM-DD */
+export function toLocalDateStr(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+export function computePresetRange(preset: DatePreset): {
+  start: string | null;
+  end: string | null;
+} {
+  const now = new Date();
+  const today = toLocalDateStr(now);
+  if (preset === "today") return { start: today, end: today };
+  if (preset === "7d") {
+    const d = new Date(now);
+    d.setDate(d.getDate() - 6);
+    return { start: toLocalDateStr(d), end: today };
+  }
+  if (preset === "30d") {
+    const d = new Date(now);
+    d.setDate(d.getDate() - 29);
+    return { start: toLocalDateStr(d), end: today };
+  }
+  return { start: null, end: null };
+}

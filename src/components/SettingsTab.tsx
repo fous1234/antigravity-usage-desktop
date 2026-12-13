@@ -1,0 +1,375 @@
+import { useEffect, useState } from "react";
+import { open } from "@tauri-apps/plugin-dialog";
+import {
+  CheckCircle2,
+  FolderOpen,
+  Plus,
+  RotateCcw,
+  Save,
+  ShieldCheck,
+  Trash2,
+  XCircle,
+} from "lucide-react";
+import { api, AppSettings, ModelPricing, SettingsResponse } from "../types";
+
+interface Props {
+  settingsRes: SettingsResponse | null;
+  onSaved: (res: SettingsResponse, resyncNeeded: boolean) => void;
+  onForceRebuild: () => void;
+}
+
+export function SettingsTab({ settingsRes, onSaved, onForceRebuild }: Props) {
+  const [draft, setDraft] = useState<AppSettings | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [tip, setTip] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (settingsRes) {
+      setDraft(structuredClone(settingsRes.settings));
+    }
+  }, [settingsRes]);
+
+  if (!settingsRes || !draft) return null;
+
+  const handleBrowse = async () => {
+    const selected = await open({
+      directory: true,
+      multiple: false,
+      title: "选择 Google Antigravity 数据目录（包含 brain 子目录）",
+    });
+    if (typeof selected === "string" && selected.trim()) {
+      setDraft({ ...draft, customDataDir: selected.trim() });
+    }
+  };
+
+  const handleSave = async () => {
+    setSaving(true);
+    setTip(null);
+    try {
+      const oldDir = settingsRes.settings.customDataDir ?? "";
+      const newDir = draft.customDataDir?.trim() || "";
+      const res = await api.saveSettings({
+        ...draft,
+        customDataDir: newDir ? newDir : null,
+      });
+      setTip("设置已保存");
+      onSaved(res, oldDir !== newDir);
+    } catch (e) {
+      setTip(`保存失败: ${String(e)}`);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleResetPricing = async () => {
+    const defaults = await api.resetDefaultPricing();
+    setDraft({ ...draft, modelPricing: defaults });
+    setTip("已恢复内置单价，请点击保存生效");
+  };
+
+  const updateRow = (
+    idx: number,
+    field: keyof ModelPricing,
+    value: string | number,
+  ) => {
+    const next = [...draft.modelPricing];
+    next[idx] = { ...next[idx], [field]: value };
+    setDraft({ ...draft, modelPricing: next });
+  };
+
+  return (
+    <div className="space-y-6 max-w-4xl">
+      {/* 隐私与零风控声明 */}
+      <div className="rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/70 dark:bg-emerald-950/30 p-4 flex items-start gap-3">
+        <ShieldCheck className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+        <div className="text-xs leading-relaxed text-emerald-900 dark:text-emerald-200">
+          <div className="font-semibold text-sm mb-0.5">
+            纯本地离线架构 · 零账号风控
+          </div>
+          本应用仅以只读方式读取本地磁盘上的{" "}
+          <code className="font-mono">transcript.jsonl</code> 与{" "}
+          <code className="font-mono">conversation_summaries.db</code>
+          ，不发起任何网络请求，不读取 Google 账号凭据或登录态，不向 Antigravity
+          目录写入任何文件。
+        </div>
+      </div>
+
+      {/* 数据目录配置 */}
+      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+        <div>
+          <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+            Antigravity 数据目录
+          </h3>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            默认自动探测：{settingsRes.defaultDataDir}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <input
+            type="text"
+            value={draft.customDataDir ?? ""}
+            onChange={(e) =>
+              setDraft({ ...draft, customDataDir: e.target.value })
+            }
+            placeholder={`留空则自动使用默认目录（${settingsRes.defaultDataDir}）`}
+            className="flex-1 min-w-64 px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-mono"
+          />
+          <button
+            onClick={handleBrowse}
+            className="px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1.5 cursor-pointer"
+          >
+            <FolderOpen className="w-4 h-4" />
+            选择目录
+          </button>
+          <button
+            onClick={() => setDraft({ ...draft, customDataDir: null })}
+            className="px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1.5 cursor-pointer"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            恢复默认
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-4 text-xs">
+          <span className="flex items-center gap-1.5">
+            {settingsRes.dataDirValid ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+            ) : (
+              <XCircle className="w-4 h-4 text-rose-500" />
+            )}
+            日志目录（brain/）：
+            {settingsRes.dataDirValid ? "已检测到" : "未找到"}
+          </span>
+          <span className="flex items-center gap-1.5">
+            {settingsRes.hasMetadataDb ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+            ) : (
+              <XCircle className="w-4 h-4 text-amber-500" />
+            )}
+            元数据索引库（conversation_summaries.db）：
+            {settingsRes.hasMetadataDb ? "已就绪（只读）" : "未找到（将自动降级）"}
+          </span>
+        </div>
+      </div>
+
+      {/* 外观与费用显示开关 */}
+      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+        <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+          外观与显示偏好
+        </h3>
+
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <div className="text-sm text-slate-800 dark:text-slate-200">
+              界面主题
+            </div>
+            <div className="text-xs text-slate-500">
+              默认跟随 Windows 系统浅色/深色设置
+            </div>
+          </div>
+          <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 bg-slate-50 dark:bg-slate-800/60">
+            {(
+              [
+                ["system", "跟随系统"],
+                ["light", "浅色"],
+                ["dark", "深色"],
+              ] as [string, string][]
+            ).map(([val, label]) => (
+              <button
+                key={val}
+                onClick={() => setDraft({ ...draft, theme: val })}
+                className={`px-3 py-1 text-xs rounded-md transition cursor-pointer ${
+                  draft.theme === val
+                    ? "bg-white dark:bg-slate-700 text-slate-900 dark:text-white font-medium shadow-xs"
+                    : "text-slate-500 dark:text-slate-400"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between gap-4 pt-3 border-t border-slate-100 dark:border-slate-800">
+          <div>
+            <div className="text-sm text-slate-800 dark:text-slate-200">
+              显示参考估算费用（USD）
+            </div>
+            <div className="text-xs text-slate-500">
+              关闭后各视图仅聚焦 Token 数量与缓存命中率
+            </div>
+          </div>
+          <input
+            type="checkbox"
+            checked={draft.showEstimatedCost}
+            onChange={(e) =>
+              setDraft({ ...draft, showEstimatedCost: e.target.checked })
+            }
+            className="w-4 h-4 accent-indigo-600 cursor-pointer"
+          />
+        </div>
+      </div>
+
+      {/* 静态模型单价表 */}
+      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+              静态模型参考单价表（USD / 百万 Token）
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              按模型标识前缀匹配，完全本地保存，绝不联网拉取
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={handleResetPricing}
+              className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            >
+              重置默认
+            </button>
+            <button
+              onClick={() =>
+                setDraft({
+                  ...draft,
+                  modelPricing: [
+                    ...draft.modelPricing,
+                    {
+                      modelPattern: "",
+                      inputPerMillion: 0,
+                      cacheReadPerMillion: 0,
+                      outputPerMillion: 0,
+                    },
+                  ],
+                })
+              }
+              className="px-2.5 py-1.5 text-xs rounded-lg bg-slate-900 dark:bg-slate-700 text-white hover:opacity-90 flex items-center gap-1 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              新增模型
+            </button>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs">
+            <thead className="text-slate-500 border-b border-slate-200 dark:border-slate-800">
+              <tr>
+                <th className="py-2 text-left font-medium">模型前缀 / 标识</th>
+                <th className="py-2 text-right font-medium">新增输入 ($/1M)</th>
+                <th className="py-2 text-right font-medium">缓存读取 ($/1M)</th>
+                <th className="py-2 text-right font-medium">输出 ($/1M)</th>
+                <th className="py-2 w-10" />
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              {draft.modelPricing.map((row, idx) => (
+                <tr key={idx}>
+                  <td className="py-2 pr-2">
+                    <input
+                      type="text"
+                      value={row.modelPattern}
+                      onChange={(e) =>
+                        updateRow(idx, "modelPattern", e.target.value)
+                      }
+                      placeholder="例如 gemini-4-neon"
+                      className="w-full px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono"
+                    />
+                  </td>
+                  <td className="py-2 px-1">
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={row.inputPerMillion}
+                      onChange={(e) =>
+                        updateRow(
+                          idx,
+                          "inputPerMillion",
+                          parseFloat(e.target.value) || 0,
+                        )
+                      }
+                      className="w-24 ml-auto block text-right px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 tabular-nums"
+                    />
+                  </td>
+                  <td className="py-2 px-1">
+                    <input
+                      type="number"
+                      step="0.001"
+                      value={row.cacheReadPerMillion}
+                      onChange={(e) =>
+                        updateRow(
+                          idx,
+                          "cacheReadPerMillion",
+                          parseFloat(e.target.value) || 0,
+                        )
+                      }
+                      className="w-24 ml-auto block text-right px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 tabular-nums"
+                    />
+                  </td>
+                  <td className="py-2 px-1">
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={row.outputPerMillion}
+                      onChange={(e) =>
+                        updateRow(
+                          idx,
+                          "outputPerMillion",
+                          parseFloat(e.target.value) || 0,
+                        )
+                      }
+                      className="w-24 ml-auto block text-right px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 tabular-nums"
+                    />
+                  </td>
+                  <td className="py-2 pl-2 text-right">
+                    <button
+                      onClick={() =>
+                        setDraft({
+                          ...draft,
+                          modelPricing: draft.modelPricing.filter(
+                            (_, i) => i !== idx,
+                          ),
+                        })
+                      }
+                      className="text-slate-400 hover:text-rose-500 cursor-pointer"
+                      title="删除此行"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* 操作栏 */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <button
+          onClick={onForceRebuild}
+          className="px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+        >
+          强制全量重建本地缓存
+        </button>
+
+        <div className="flex items-center gap-3">
+          {tip && (
+            <span className="text-xs text-emerald-600 dark:text-emerald-400">
+              {tip}
+            </span>
+          )}
+          <button
+            disabled={saving}
+            onClick={handleSave}
+            className="px-4 py-2 text-sm font-medium rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50 flex items-center gap-1.5 cursor-pointer"
+          >
+            <Save className="w-4 h-4" />
+            {saving ? "保存中..." : "保存设置"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

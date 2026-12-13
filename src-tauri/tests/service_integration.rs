@@ -1,0 +1,350 @@
+use antigravity_usage_desktop_lib::models::ModelPricing;
+use antigravity_usage_desktop_lib::service::UsageService;
+use antigravity_usage_desktop_lib::settings::default_model_pricing;
+use rusqlite::Connection;
+use std::fs;
+use std::path::Path;
+use tempfile::tempdir;
+
+/// 在模拟 Antigravity 目录中写入指定会话的 transcript.jsonl
+fn write_transcript(data_dir: &Path, conv_id: &str, lines: &[&str]) {
+    let log_dir = data_dir
+        .join("brain")
+        .join(conv_id)
+        .join(".system_generated")
+        .join("logs");
+    fs::create_dir_all(&log_dir).unwrap();
+    fs::write(log_dir.join("transcript.jsonl"), lines.join("\n")).unwrap();
+}
+
+/// 构造模拟 WAL 模式的 conversation_summaries.db
+fn create_mock_metadata_db(data_dir: &Path) {
+    let db_path = data_dir.join("conversation_summaries.db");
+    let conn = Connection::open(&db_path).unwrap();
+    conn.execute_batch(
+        "
+        PRAGMA journal_mode = WAL;
+        CREATE TABLE conversation_summaries (
+            conversation_id TEXT PRIMARY KEY,
+            title TEXT,
+            preview TEXT,
+            workspace_uris TEXT,
+            parent_conversation_id TEXT,
+            nesting_depth INTEGER,
+            agent_name TEXT,
+            last_modified_time TEXT
+        );
+        CREATE TABLE conversation_parents (
+            conversation_id TEXT PRIMARY KEY,
+            parent_id TEXT NOT NULL
+        ) WITHOUT ROWID;
+
+        -- 主会话 1：有标题与工作区
+        INSERT INTO conversation_summaries VALUES (
+            'root-1', '重构登录模块', '请帮我重构', '[\"file:///d%3A/develop/program/demo-app\"]',
+            '', 0, '', '2026-12-12 20:00:00+00:00'
+        );
+        -- 子智能体 1：归属 root-1
+        INSERT INTO conversation_summaries VALUES (
+            'sub-1', '', '', '[\"file:///d%3A/develop/program/demo-app\"]',
+            'root-1', 1, 'Codebase Researcher', '2026-12-12 20:01:00+00:00'
+        );
+        -- 二级嵌套子智能体：归属 sub-1 -> 最终折叠到 root-1
+        INSERT INTO conversation_summaries VALUES (
+            'sub-2', '', '', '',
+            'sub-1', 2, 'Deep Scanner', '2026-12-12 20:02:00+00:00'
+        );
+        -- 主会话 2：title 为空，应回退 preview
+        INSERT INTO conversation_summaries VALUES (
+            'root-2', '', '这是用来兜底的预览标题内容', '[\"file:///d%3A/develop/program/other-proj\"]',
+            '', 0, '', '2026-12-13 05:00:00+00:00'
+        );
+        -- 侧边追问：仅在 conversation_parents 中，指向 root-1
+        INSERT INTO conversation_parents VALUES ('side-1', 'root-1');
+        ",
+    )
+    .unwrap();
+}
+
+#[test]
+fn parses_aggregates_folds_children_and_splits_local_timezone() {
+    let temp = tempdir().unwrap();
+    let data_dir = temp.path().join("antigravity");
+    let cache_db = temp.path().join("cache").join("usage_cache.db");
+    fs::create_dir_all(&data_dir).unwrap();
+    create_mock_metadata_db(&data_dir);
+
+    // 2026-12-12T19:30:00Z 在 UTC+8 下应归入 2026-12-13
+    write_transcript(
+        &data_dir,
+        "root-1",
+        &[
+            r#"{"type":"USER_INPUT","created_at":"2026-12-12T19:29:00Z","content":"hi"}"#,
+            r#"{"type":"PLANNER_RESPONSE","created_at":"2026-12-12T19:30:00Z","model":"gemini-4-neon-medium","input_tokens":1000,"cache_read_tokens":3000,"output_tokens":500,"tool_calls":[{"name":"read_file"}]}"#,
+            // 坏 JSON 行与缺字段行，应跳过且不阻断
+            r#"{broken json"#,
+            r#"{"type":"PLANNER_RESPONSE","created_at":"2026-12-12T19:31:00Z","model":"gemini-4-neon-medium"}"#,
+        ],
+    );
+    // sub-1 与 sub-2（UTC 2026-12-12T10:00:00Z 在 UTC+8 仍为 2026-12-12）
+    write_transcript(
+        &data_dir,
+        "sub-1",
+        &[
+            r#"{"type":"PLANNER_RESPONSE","created_at":"2026-12-12T10:00:00Z","model":"gemini-4-hydrogen-medium","input_tokens":400,"cache_read_tokens":600,"output_tokens":200}"#,
+        ],
+    );
+    write_transcript(
+        &data_dir,
+        "sub-2",
+        &[
+            r#"{"type":"PLANNER_RESPONSE","created_at":"2026-12-12T10:05:00Z","model":"gemini-4-hydrogen-medium","input_tokens":100,"cache_read_tokens":0,"output_tokens":50}"#,
+        ],
+    );
+    // 侧边追问 side-1（继承 root-1 的项目与归属）
+    write_transcript(
+        &data_dir,
+        "side-1",
+        &[
+            r#"{"type":"PLANNER_RESPONSE","created_at":"2026-12-12T19:40:00Z","model":"gemini-4-neon-medium","input_tokens":200,"cache_read_tokens":800,"output_tokens":100}"#,
+        ],
+    );
+    // root-2（标题为空，应回退 preview）
+    write_transcript(
+        &data_dir,
+        "root-2",
+        &[
+            r#"{"type":"PLANNER_RESPONSE","created_at":"2026-12-13T05:00:00Z","model":"gemini-4-neon-medium","input_tokens":500,"cache_read_tokens":500,"output_tokens":250}"#,
+        ],
+    );
+
+    // 固定注入 UTC+8（+28800 秒）
+    let service = UsageService::with_timezone_offset(cache_db, 8 * 3600);
+    let pricing = default_model_pricing();
+    let sync = service.sync(&data_dir, false).unwrap();
+
+    assert_eq!(sync.total_files, 5);
+    assert_eq!(sync.parsed_files, 5);
+    assert_eq!(sync.skipped_bad_lines, 2);
+    assert!(sync.metadata_available);
+
+    // 验证总览指标与公式：
+    // input = 1000+400+100+200+500 = 2200
+    // cache = 3000+600+0+800+500 = 4900
+    // total_input = 7100, output = 500+200+50+100+250 = 1100, total = 8200
+    let overview = service.get_overview(None, None, "day", &pricing).unwrap();
+    assert_eq!(overview.summary.calls, 5);
+    assert_eq!(overview.summary.input_tokens, 2200);
+    assert_eq!(overview.summary.cache_read_tokens, 4900);
+    assert_eq!(overview.summary.total_input_tokens, 7100);
+    assert_eq!(overview.summary.output_tokens, 1100);
+    assert_eq!(overview.summary.total_tokens, 8200);
+    assert_eq!(overview.summary.tool_calls, 1);
+    assert!((overview.summary.cache_hit_rate - (4900.0 / 7100.0)).abs() < 1e-6);
+    // 5 个会话目录折叠为 2 个根主会话
+    assert_eq!(overview.session_count, 2);
+    // 本地时区 UTC+8 下切分为 2026-12-12 与 2026-12-13 两天
+    assert_eq!(overview.active_days, 2);
+    assert_eq!(overview.trend.len(), 2);
+    assert_eq!(overview.trend[0].bucket, "2026-12-12");
+    assert_eq!(overview.trend[0].total_tokens, 1350); // sub-1(1200) + sub-2(150)
+    assert_eq!(overview.trend[1].bucket, "2026-12-13");
+    assert_eq!(overview.trend[1].total_tokens, 6850); // root-1(4500) + side-1(1100) + root-2(1250)
+
+    // 验证项目维度聚合（sub-2 与 side-1 均正确继承 demo-app）
+    let projects = service.get_project_breakdown(None, None, &pricing).unwrap();
+    assert_eq!(projects.len(), 2);
+    assert_eq!(projects[0].project_name, "demo-app");
+    assert_eq!(projects[0].session_count, 1);
+    assert_eq!(projects[0].metrics.total_tokens, 6950);
+    assert_eq!(projects[1].project_name, "other-proj");
+    assert_eq!(projects[1].metrics.total_tokens, 1250);
+
+    // 验证会话折叠与子智能体展开
+    let sessions = service
+        .get_sessions(None, None, None, "tokens", &pricing)
+        .unwrap();
+    assert_eq!(sessions.len(), 2);
+    assert_eq!(sessions[0].conversation_id, "root-1");
+    assert_eq!(sessions[0].title, "重构登录模块");
+    assert_eq!(sessions[0].subagent_count, 2);
+    assert_eq!(sessions[0].side_question_count, 1);
+    assert_eq!(sessions[0].children.len(), 3);
+    assert_eq!(sessions[0].own_metrics.total_tokens, 4500);
+    assert_eq!(sessions[0].total_metrics.total_tokens, 6950);
+
+    // 验证 title 为空时回退 preview
+    assert_eq!(sessions[1].conversation_id, "root-2");
+    assert_eq!(sessions[1].title, "这是用来兜底的预览标题内容");
+}
+
+#[test]
+fn incremental_sync_skips_unchanged_updates_appended_and_cleans_removed() {
+    let temp = tempdir().unwrap();
+    let data_dir = temp.path().join("antigravity");
+    let cache_db = temp.path().join("cache").join("usage_cache.db");
+    fs::create_dir_all(&data_dir).unwrap();
+
+    write_transcript(
+        &data_dir,
+        "conv-a",
+        &[
+            r#"{"type":"PLANNER_RESPONSE","created_at":"2026-12-13T01:00:00Z","model":"gemini-4-neon-medium","input_tokens":100,"cache_read_tokens":0,"output_tokens":50}"#,
+        ],
+    );
+    write_transcript(
+        &data_dir,
+        "conv-b",
+        &[
+            r#"{"type":"PLANNER_RESPONSE","created_at":"2026-12-13T02:00:00Z","model":"gemini-4-neon-medium","input_tokens":200,"cache_read_tokens":0,"output_tokens":100}"#,
+        ],
+    );
+
+    let service = UsageService::with_timezone_offset(cache_db, 8 * 3600);
+    let pricing = default_model_pricing();
+
+    // 首次全量
+    let s1 = service.sync(&data_dir, false).unwrap();
+    assert_eq!(s1.parsed_files, 2);
+    assert_eq!(s1.skipped_files, 0);
+    assert!(!s1.metadata_available); // 无 DB 时应平滑降级
+
+    // 二次无改动：应全部跳过
+    let s2 = service.sync(&data_dir, false).unwrap();
+    assert_eq!(s2.parsed_files, 0);
+    assert_eq!(s2.skipped_files, 2);
+
+    // 给 conv-a 追加一轮，并删除 conv-b
+    write_transcript(
+        &data_dir,
+        "conv-a",
+        &[
+            r#"{"type":"PLANNER_RESPONSE","created_at":"2026-12-13T01:00:00Z","model":"gemini-4-neon-medium","input_tokens":100,"cache_read_tokens":0,"output_tokens":50}"#,
+            r#"{"type":"PLANNER_RESPONSE","created_at":"2026-12-13T03:00:00Z","model":"gemini-4-neon-medium","input_tokens":300,"cache_read_tokens":100,"output_tokens":50}"#,
+        ],
+    );
+    fs::remove_dir_all(data_dir.join("brain").join("conv-b")).unwrap();
+
+    let s3 = service.sync(&data_dir, false).unwrap();
+    assert_eq!(s3.parsed_files, 1);
+    assert_eq!(s3.removed_files, 1);
+
+    // 验证不重复累加且已清理 conv-b
+    let overview = service.get_overview(None, None, "day", &pricing).unwrap();
+    assert_eq!(overview.summary.calls, 2);
+    assert_eq!(overview.summary.total_tokens, 600);
+
+    // 验证自定义单价覆盖生效
+    let custom_pricing = vec![ModelPricing {
+        model_pattern: "gemini-4-neon".to_string(),
+        input_per_million: 10.0,
+        cache_read_per_million: 2.0,
+        output_per_million: 20.0,
+    }];
+    let models = service
+        .get_model_breakdown(None, None, &custom_pricing)
+        .unwrap();
+    assert_eq!(models.len(), 1);
+    assert!(models[0].pricing_matched);
+    // 400*10/1e6 + 100*2/1e6 + 100*20/1e6 = 0.004 + 0.0002 + 0.002 = 0.0062
+    assert!((models[0].metrics.estimated_cost_usd - 0.0062).abs() < 1e-9);
+}
+
+#[test]
+fn empty_workspace_uris_json_array_falls_back_to_unassigned_project() {
+    let temp = tempdir().unwrap();
+    let data_dir = temp.path().join("antigravity");
+    let cache_db = temp.path().join("cache").join("usage_cache.db");
+    fs::create_dir_all(&data_dir).unwrap();
+
+    let conn = Connection::open(data_dir.join("conversation_summaries.db")).unwrap();
+    conn.execute_batch(
+        "
+        PRAGMA journal_mode = WAL;
+        CREATE TABLE conversation_summaries (
+            conversation_id TEXT PRIMARY KEY,
+            title TEXT,
+            preview TEXT,
+            workspace_uris TEXT,
+            parent_conversation_id TEXT,
+            nesting_depth INTEGER,
+            agent_name TEXT,
+            last_modified_time TEXT
+        );
+        INSERT INTO conversation_summaries VALUES (
+            'empty-ws-conv', '空工作区会话', '', '[]', '', 0, '', '2026-12-13 01:00:00+00:00'
+        );
+        INSERT INTO conversation_summaries VALUES (
+            'blank-item-ws-conv', '空元素工作区会话', '', '[\"   \"]', '', 0, '', '2026-12-13 01:05:00+00:00'
+        );
+        ",
+    )
+    .unwrap();
+
+    write_transcript(
+        &data_dir,
+        "empty-ws-conv",
+        &[r#"{"type":"PLANNER_RESPONSE","created_at":"2026-12-13T01:00:00Z","model":"gemini-4-neon-medium","input_tokens":100,"cache_read_tokens":0,"output_tokens":50}"#],
+    );
+    write_transcript(
+        &data_dir,
+        "blank-item-ws-conv",
+        &[r#"{"type":"PLANNER_RESPONSE","created_at":"2026-12-13T01:05:00Z","model":"gemini-4-neon-medium","input_tokens":100,"cache_read_tokens":0,"output_tokens":50}"#],
+    );
+
+    let service = UsageService::with_timezone_offset(cache_db, 8 * 3600);
+    let pricing = default_model_pricing();
+    service.sync(&data_dir, false).unwrap();
+
+    let projects = service.get_project_breakdown(None, None, &pricing).unwrap();
+    assert_eq!(projects.len(), 1, "实际项目列表: {:?}", projects);
+    assert_eq!(projects[0].project_name, "未归类工作区");
+    assert_eq!(projects[0].project_path, "");
+
+    let sessions = service
+        .get_sessions(None, None, None, "time", &pricing)
+        .unwrap();
+    assert!(sessions.iter().all(|s| s.project_name == "未归类工作区" && s.project_path.is_empty()));
+}
+
+#[test]
+#[ignore = "仅用于本机真实 Antigravity 数据只读联调验收"]
+fn real_local_antigravity_smoke_test() {
+    let data_dir = antigravity_usage_desktop_lib::settings::default_antigravity_data_dir();
+    let temp = tempdir().unwrap();
+    let cache_db = temp.path().join("real_smoke_cache.db");
+    let service = UsageService::new(cache_db);
+    let pricing = default_model_pricing();
+
+    let sync = service.sync(&data_dir, false).unwrap();
+    let overview = service.get_overview(None, None, "day", &pricing).unwrap();
+    let projects = service.get_project_breakdown(None, None, &pricing).unwrap();
+    let models = service.get_model_breakdown(None, None, &pricing).unwrap();
+    let sessions = service
+        .get_sessions(None, None, None, "tokens", &pricing)
+        .unwrap();
+
+    println!(
+        "REAL_SYNC: files={} parsed={} bad_lines={} meta={} elapsed={}ms",
+        sync.total_files, sync.parsed_files, sync.skipped_bad_lines, sync.metadata_available, sync.elapsed_ms
+    );
+    println!(
+        "REAL_OVERVIEW: calls={} sessions={} active_days={} total_tokens={} cache_hit={:.1}% est_usd={:.2}",
+        overview.summary.calls,
+        overview.session_count,
+        overview.active_days,
+        overview.summary.total_tokens,
+        overview.summary.cache_hit_rate * 100.0,
+        overview.summary.estimated_cost_usd
+    );
+    println!(
+        "REAL_BREAKDOWN: projects={} models={} folded_root_sessions={}",
+        projects.len(),
+        models.len(),
+        sessions.len()
+    );
+    assert!(sync.total_files > 0);
+    assert!(sync.metadata_available);
+    assert!(overview.summary.total_tokens > 0);
+}
+
