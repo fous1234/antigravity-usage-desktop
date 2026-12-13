@@ -569,3 +569,80 @@ pub fn export_report_to_path(
         rows,
     })
 }
+
+/// 紧凑格式化 Token 数量（用于系统托盘悬浮摘要）
+fn format_compact_tokens(tokens: u64) -> String {
+    if tokens >= 1_000_000_000 {
+        format!("{:.2}B", tokens as f64 / 1_000_000_000.0)
+    } else if tokens >= 1_000_000 {
+        format!("{:.2}M", tokens as f64 / 1_000_000.0)
+    } else if tokens >= 1_000 {
+        format!("{:.1}K", tokens as f64 / 1_000.0)
+    } else {
+        tokens.to_string()
+    }
+}
+
+/// 组装系统托盘悬浮摘要文本（纯函数，支持中英文双语与预算进度显示）
+pub fn format_tray_tooltip(
+    today_tokens: u64,
+    today_cost: f64,
+    show_cost: bool,
+    daily_budget: &BudgetPeriodStatus,
+    lang: &str,
+) -> String {
+    let is_en = lang.starts_with("en");
+    let tokens_text = format_compact_tokens(today_tokens);
+
+    let mut summary = if is_en {
+        format!("Today: {tokens_text} tokens")
+    } else {
+        format!("今日: {tokens_text} Token")
+    };
+
+    if show_cost {
+        summary.push_str(&format!(" · ${:.2}", today_cost));
+    }
+
+    if daily_budget.enabled && daily_budget.limit > 0.0 {
+        let pct = (daily_budget.ratio * 100.0).round() as i64;
+        if is_en {
+            if daily_budget.level == "exceeded" {
+                summary.push_str(&format!(" (Daily budget {pct}% Exceeded)"));
+            } else {
+                summary.push_str(&format!(" (Daily budget {pct}%)"));
+            }
+        } else if daily_budget.level == "exceeded" {
+            summary.push_str(&format!(" (日预算 {pct}% 超限)"));
+        } else {
+            summary.push_str(&format!(" (日预算 {pct}%)"));
+        }
+    }
+
+    format!("Antigravity Usage Desktop\n{summary}")
+}
+
+/// 按当前本机日期构建系统托盘悬浮摘要（查询失败时降级返回应用名）
+pub fn build_tray_tooltip_now(service: &UsageService, settings: &AppSettings) -> String {
+    let today = Local::now().date_naive();
+    let today_str = today.format("%Y-%m-%d").to_string();
+    let Ok(overview) =
+        service.get_overview(Some(&today_str), Some(&today_str), "day", &settings.model_pricing)
+    else {
+        return "Antigravity Usage Desktop".to_string();
+    };
+    let daily_budget = evaluate_single_period(
+        &settings.budget.daily_metric,
+        settings.budget.daily_limit,
+        overview.summary.total_tokens,
+        overview.summary.estimated_cost_usd,
+        today_str,
+    );
+    format_tray_tooltip(
+        overview.summary.total_tokens,
+        overview.summary.estimated_cost_usd,
+        settings.show_estimated_cost,
+        &daily_budget,
+        &settings.language,
+    )
+}

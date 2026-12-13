@@ -78,6 +78,12 @@ pub struct AppSettings {
     /// 是否开启后台文件系统实时监听自动同步（默认开启）
     #[serde(default = "default_true")]
     pub auto_watch_enabled: bool,
+    /// 是否开机自动启动（默认关闭）
+    #[serde(default)]
+    pub launch_at_login: bool,
+    /// 开机自启时是否静默最小化到系统托盘（默认开启）
+    #[serde(default = "default_true")]
+    pub start_minimized: bool,
     /// 本地预算软上限配置
     #[serde(default)]
     pub budget: BudgetSettings,
