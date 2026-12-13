@@ -577,7 +577,14 @@ pub struct QoderBreakdownItem {
     pub subtitle: String,
     pub sessions: u64,
     pub metrics: UsageMetrics,
+    /// Token 占比（0.0 ~ 1.0）
     pub share_ratio: f64,
+    /// 调用次数占比（0.0 ~ 1.0）
+    pub call_share_ratio: f64,
+    /// 官方模型累计积分消耗（Credits）
+    pub credits: f64,
+    /// 是否包含至少一条上报了非零 Token 的记录
+    pub has_token_usage: bool,
     /// 是否命中至少一条模型单价配置（用于区分 $0 与 --）
     pub pricing_matched: bool,
 }
@@ -588,6 +595,10 @@ pub struct QoderBreakdownItem {
 pub struct QoderOverviewResponse {
     pub dir_detected: bool,
     pub totals: UsageMetrics,
+    /// 官方模型累计积分消耗（Credits）
+    pub total_credits: f64,
+    /// 上报了非零 Token 的调用次数
+    pub token_reported_calls: u64,
     pub total_sessions: u64,
     pub subagent_sessions: u64,
     pub active_days: u64,
@@ -603,6 +614,7 @@ pub struct QoderOverviewResponse {
 pub struct QoderBreakdownResponse {
     pub dir_detected: bool,
     pub totals: UsageMetrics,
+    pub total_credits: f64,
     pub projects: Vec<QoderBreakdownItem>,
     pub models: Vec<QoderBreakdownItem>,
 }
@@ -618,6 +630,8 @@ pub struct QoderSubagentSummary {
     pub started_at_ms: i64,
     pub last_activity_ms: i64,
     pub metrics: UsageMetrics,
+    pub credits: f64,
+    pub has_token_usage: bool,
     pub pricing_matched: bool,
 }
 
@@ -636,6 +650,8 @@ pub struct QoderSessionRow {
     pub last_activity_ms: i64,
     pub log_size_bytes: u64,
     pub metrics: UsageMetrics,
+    pub credits: f64,
+    pub has_token_usage: bool,
     pub pricing_matched: bool,
     pub subagent_count: u64,
     pub subagents: Vec<QoderSubagentSummary>,
@@ -678,6 +694,8 @@ pub struct QoderSessionCallEvent {
     pub cache_creation_tokens: u64,
     pub output_tokens: u64,
     pub total_tokens: u64,
+    pub credits: f64,
+    pub has_token_usage: bool,
     pub context_usage_ratio: Option<f64>,
     pub estimated_cost_usd: f64,
     pub pricing_matched: bool,
@@ -696,6 +714,8 @@ pub struct QoderSessionDetailResponse {
     pub last_activity_ms: i64,
     pub log_size_bytes: u64,
     pub metrics: UsageMetrics,
+    pub credits: f64,
+    pub has_token_usage: bool,
     pub pricing_matched: bool,
     pub events: Vec<QoderSessionCallEvent>,
 }

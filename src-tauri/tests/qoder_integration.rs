@@ -171,3 +171,93 @@ fn qoder_missing_directory_degrades_gracefully() {
     assert!(!overview.dir_detected);
     assert_eq!(overview.totals.total_tokens, 0);
 }
+
+#[test]
+fn qoder_all_three_model_types_credits_streaming_dedup_and_migration() {
+    let tmp = TempDir::new().unwrap();
+    let cache_db = tmp.path().join("usage_cache.db");
+    let qoder_dir = tmp.path().join("qoder_projects");
+
+    // 模拟 v0.7.0 旧表（不含 credits / has_token_usage 列），验证自动向后兼容迁移
+    {
+        let conn = rusqlite::Connection::open(&cache_db).unwrap();
+        conn.execute_batch(
+            "
+            CREATE TABLE qoder_scanned_files (
+                file_path TEXT PRIMARY KEY,
+                session_id TEXT NOT NULL,
+                parent_session_id TEXT NOT NULL,
+                is_subagent INTEGER NOT NULL,
+                project_path TEXT NOT NULL,
+                file_size INTEGER NOT NULL,
+                mtime_ms INTEGER NOT NULL,
+                parsed_events INTEGER NOT NULL
+            );
+            CREATE TABLE qoder_usage_events (
+                event_key TEXT PRIMARY KEY,
+                file_path TEXT NOT NULL,
+                session_id TEXT NOT NULL,
+                parent_session_id TEXT NOT NULL,
+                is_subagent INTEGER NOT NULL,
+                project_path TEXT NOT NULL,
+                model_raw TEXT NOT NULL,
+                model_display TEXT NOT NULL,
+                timestamp_ms INTEGER NOT NULL,
+                local_date TEXT NOT NULL,
+                input_tokens INTEGER NOT NULL,
+                cache_read_tokens INTEGER NOT NULL,
+                cache_creation_tokens INTEGER NOT NULL,
+                output_tokens INTEGER NOT NULL,
+                total_tokens INTEGER NOT NULL,
+                context_usage_ratio REAL
+            );
+            ",
+        )
+        .unwrap();
+    }
+
+    // 构造 3 类模型混合日志：
+    // 1. 自定义模型（完整 Token）
+    // 2. 官方 auto（Token=0，但有 credits=0.75）
+    // 3. 官方 UUID 模型（无 usage，同一 chatcmpl-1 拆成 3 条流式分片 -> 必须合并为 1 次调用）
+    // 4. <synthetic> 占位消息（必须忽略）
+    let mix_jsonl = qoder_dir
+        .join("D--work-mix")
+        .join("sess-mix-0001.jsonl");
+    let content = concat!(
+        "{\"type\":\"user\",\"cwd\":\"D:\\\\work\\\\mix\"}\n",
+        "{\"type\":\"assistant\",\"timestamp\":\"2026-11-13T02:00:00.000Z\",\"message\":{\"id\":\"m-custom\",\"model\":\"qoder-custom-52f866ea-2982-42a5-8864-4ab6f628bd2b/gpt-6.1-sol\",\"usage\":{\"input_tokens\":5000,\"cache_read_input_tokens\":3000,\"output_tokens\":200,\"request_id\":\"r-1\"}}}\n",
+        "{\"type\":\"assistant\",\"timestamp\":\"2026-10-05T02:00:00.000Z\",\"message\":{\"id\":\"m-auto\",\"model\":\"auto\",\"usage\":{\"input_tokens\":0,\"cache_read_input_tokens\":0,\"output_tokens\":0,\"credits\":0.75,\"request_id\":\"r-2\",\"context_usage_ratio\":0.05}}}\n",
+        "{\"type\":\"assistant\",\"timestamp\":\"2026-12-09T02:00:00.000Z\",\"requestTokenAnchor\":{\"requestId\":\"r-uuid-1\"},\"message\":{\"id\":\"chatcmpl-1\",\"model\":\"95b367bc-8413-4f9e-890d-8f58da29117a\",\"stop_reason\":null}}\n",
+        "{\"type\":\"assistant\",\"timestamp\":\"2026-12-09T02:00:01.000Z\",\"requestTokenAnchor\":{\"requestId\":\"r-uuid-1\"},\"message\":{\"id\":\"chatcmpl-1\",\"model\":\"95b367bc-8413-4f9e-890d-8f58da29117a\",\"stop_reason\":null}}\n",
+        "{\"type\":\"assistant\",\"timestamp\":\"2026-12-09T02:00:02.000Z\",\"requestTokenAnchor\":{\"requestId\":\"r-uuid-1\"},\"message\":{\"id\":\"chatcmpl-1\",\"model\":\"95b367bc-8413-4f9e-890d-8f58da29117a\",\"stop_reason\":\"tool_use\"}}\n",
+        "{\"type\":\"assistant\",\"timestamp\":\"2026-12-09T02:00:03.000Z\",\"message\":{\"id\":\"m-syn\",\"model\":\"<synthetic>\"}}\n"
+    );
+    write_text(&mix_jsonl, content);
+
+    let qoder = QoderService::with_timezone_offset(cache_db, 8 * 3600);
+    let sync = qoder.sync_qoder_dir(&qoder_dir, false).unwrap();
+    assert_eq!(sync.total_events, 3);
+
+    let overview = qoder.get_overview(&qoder_dir, None, None, &[]).unwrap();
+    assert_eq!(overview.totals.calls, 3);
+    assert_eq!(overview.token_reported_calls, 1);
+    assert_eq!(overview.totals.total_tokens, 5200);
+    assert!((overview.total_credits - 0.75).abs() < 1e-6);
+    assert_eq!(overview.active_days, 3);
+
+    let breakdown = qoder.get_breakdown(&qoder_dir, None, None, &[]).unwrap();
+    assert_eq!(breakdown.models.len(), 3);
+    let uuid_model = breakdown
+        .models
+        .iter()
+        .find(|m| m.key == "95b367bc-8413-4f9e-890d-8f58da29117a")
+        .unwrap();
+    assert_eq!(uuid_model.label, "Qoder 官方模型 (95b367bc)");
+    assert_eq!(uuid_model.metrics.calls, 1);
+    assert!(!uuid_model.has_token_usage);
+
+    let auto_model = breakdown.models.iter().find(|m| m.key == "auto").unwrap();
+    assert!((auto_model.credits - 0.75).abs() < 1e-6);
+    assert!(!auto_model.has_token_usage);
+}

@@ -345,12 +345,17 @@ export interface QoderBreakdownItem {
   sessions: number;
   metrics: UsageMetrics;
   shareRatio: number;
+  callShareRatio: number;
+  credits: number;
+  hasTokenUsage: boolean;
   pricingMatched: boolean;
 }
 
 export interface QoderOverviewResponse {
   dirDetected: boolean;
   totals: UsageMetrics;
+  totalCredits: number;
+  tokenReportedCalls: number;
   totalSessions: number;
   subagentSessions: number;
   activeDays: number;
@@ -363,6 +368,7 @@ export interface QoderOverviewResponse {
 export interface QoderBreakdownResponse {
   dirDetected: boolean;
   totals: UsageMetrics;
+  totalCredits: number;
   projects: QoderBreakdownItem[];
   models: QoderBreakdownItem[];
 }
@@ -375,6 +381,8 @@ export interface QoderSubagentSummary {
   startedAtMs: number;
   lastActivityMs: number;
   metrics: UsageMetrics;
+  credits: number;
+  hasTokenUsage: boolean;
   pricingMatched: boolean;
 }
 
@@ -390,6 +398,8 @@ export interface QoderSessionRow {
   lastActivityMs: number;
   logSizeBytes: number;
   metrics: UsageMetrics;
+  credits: number;
+  hasTokenUsage: boolean;
   pricingMatched: boolean;
   subagentCount: number;
   subagents: QoderSubagentSummary[];
@@ -423,6 +433,8 @@ export interface QoderSessionCallEvent {
   cacheCreationTokens: number;
   outputTokens: number;
   totalTokens: number;
+  credits: number;
+  hasTokenUsage: boolean;
   contextUsageRatio: number | null;
   estimatedCostUsd: number;
   pricingMatched: boolean;
@@ -438,6 +450,8 @@ export interface QoderSessionDetailResponse {
   lastActivityMs: number;
   logSizeBytes: number;
   metrics: UsageMetrics;
+  credits: number;
+  hasTokenUsage: boolean;
   pricingMatched: boolean;
   events: QoderSessionCallEvent[];
 }
@@ -688,4 +702,11 @@ export function formatBytes(bytes: number): string {
     idx += 1;
   }
   return idx === 0 ? `${Math.round(val)} B` : `${val.toFixed(1)} ${units[idx]}`;
+}
+
+/** 格式化 Qoder 官方 Credits 积分 */
+export function formatCredits(credits: number): string {
+  if (!Number.isFinite(credits) || credits <= 0) return "--";
+  if (credits < 0.01) return credits.toFixed(4);
+  return credits.toFixed(2);
 }

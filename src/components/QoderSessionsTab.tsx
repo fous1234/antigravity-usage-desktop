@@ -12,6 +12,7 @@ import {
 import {
   api,
   formatBytes,
+  formatCredits,
   formatExact,
   formatPercent,
   formatTokens,
@@ -151,6 +152,8 @@ export function QoderSessionsTab({
           {groupedByDate.map(([dateKey, rows]) => {
             const isCollapsed = !!collapsedDates[dateKey];
             const dayTokens = rows.reduce((s, r) => s + r.metrics.totalTokens, 0);
+            const dayCredits = rows.reduce((s, r) => s + r.credits, 0);
+            const dayCalls = rows.reduce((s, r) => s + r.metrics.calls, 0);
             const dayCost = rows.reduce((s, r) => s + r.metrics.estimatedCostUsd, 0);
             const dayPriced = rows.some((r) => r.pricingMatched);
 
@@ -177,12 +180,20 @@ export function QoderSessionsTab({
                       {t("sessionsDailyCount", { count: rows.length })}
                     </span>
                   </div>
-                  <div className="flex items-center gap-4 text-xs tabular-nums">
-                    <span className="font-semibold">{formatTokens(dayTokens)} Tokens</span>
-                    {showEstimatedCost && (
-                      <span className="text-[var(--fg-muted)]">
-                        {dayPriced ? formatUsd(dayCost) : "--"}
+                  <div className="flex items-center gap-3 text-xs tabular-nums">
+                    <span className="text-[var(--fg-muted)]">
+                      {t("qoderMetricCalls", { count: dayCalls })}
+                    </span>
+                    {dayCredits > 0 && (
+                      <span className="text-amber-600 dark:text-amber-400 font-medium">
+                        {formatCredits(dayCredits)} cr
                       </span>
+                    )}
+                    {dayTokens > 0 && (
+                      <span className="font-semibold">{formatTokens(dayTokens)} Tokens</span>
+                    )}
+                    {showEstimatedCost && dayPriced && (
+                      <span className="text-[var(--fg-muted)]">{formatUsd(dayCost)}</span>
                     )}
                   </div>
                 </button>
@@ -246,25 +257,40 @@ export function QoderSessionsTab({
                               className="text-right shrink-0 cursor-pointer space-y-1 min-w-44"
                             >
                               <div className="flex items-center justify-end gap-2 text-xs tabular-nums">
-                                <span className="font-semibold" title={formatExact(row.metrics.totalTokens)}>
-                                  {formatTokens(row.metrics.totalTokens)}
-                                </span>
-                                <span className="text-[11px] text-emerald-600 dark:text-emerald-400">
-                                  {formatPercent(row.metrics.cacheHitRate)}
-                                </span>
-                                {showEstimatedCost && (
+                                {row.hasTokenUsage ? (
+                                  <>
+                                    <span className="font-semibold" title={formatExact(row.metrics.totalTokens)}>
+                                      {formatTokens(row.metrics.totalTokens)}
+                                    </span>
+                                    <span className="text-[11px] text-emerald-600 dark:text-emerald-400">
+                                      {formatPercent(row.metrics.cacheHitRate)}
+                                    </span>
+                                  </>
+                                ) : row.credits > 0 ? (
+                                  <span className="font-semibold text-amber-600 dark:text-amber-400">
+                                    {formatCredits(row.credits)} Credits
+                                  </span>
+                                ) : (
+                                  <span
+                                    className="text-[11px] text-[var(--fg-muted)]"
+                                    title={t("qoderTokenUnreportedTip")}
+                                  >
+                                    {t("qoderTokenUnreported")} Token
+                                  </span>
+                                )}
+                                {showEstimatedCost && row.pricingMatched && (
                                   <span className="text-[11px] text-[var(--fg-muted)]">
-                                    {row.pricingMatched
-                                      ? formatUsd(row.metrics.estimatedCostUsd)
-                                      : "--"}
+                                    {formatUsd(row.metrics.estimatedCostUsd)}
                                   </span>
                                 )}
                               </div>
-                              <div className="h-1.5 w-full rounded-full overflow-hidden bg-[var(--surface-muted)] flex">
-                                <div className="bg-sky-500 h-full" style={{ width: `${inPct}%` }} />
-                                <div className="bg-emerald-500 h-full" style={{ width: `${cachePct}%` }} />
-                                <div className="bg-violet-500 h-full" style={{ width: `${outPct}%` }} />
-                              </div>
+                              {row.hasTokenUsage && (
+                                <div className="h-1.5 w-full rounded-full overflow-hidden bg-[var(--surface-muted)] flex">
+                                  <div className="bg-sky-500 h-full" style={{ width: `${inPct}%` }} />
+                                  <div className="bg-emerald-500 h-full" style={{ width: `${cachePct}%` }} />
+                                  <div className="bg-violet-500 h-full" style={{ width: `${outPct}%` }} />
+                                </div>
+                              )}
                             </div>
                           </div>
 
@@ -368,27 +394,38 @@ export function QoderSessionsTab({
                         </span>
                       </div>
                       <div className="flex flex-wrap items-center gap-3 text-[11px] tabular-nums text-[var(--fg-muted)]">
-                        <span className="font-semibold text-[var(--fg)]">
-                          {formatExact(ev.totalTokens)} Tokens
-                        </span>
-                        <span className="text-sky-600 dark:text-sky-400">
-                          {t("legendNewInput")} {formatExact(ev.inputTokens)}
-                        </span>
-                        <span className="text-emerald-600 dark:text-emerald-400">
-                          {t("legendCacheRead")} {formatExact(ev.cacheReadTokens)}
-                        </span>
-                        <span className="text-violet-600 dark:text-violet-400">
-                          {t("legendOutput")} {formatExact(ev.outputTokens)}
-                        </span>
+                        {ev.hasTokenUsage ? (
+                          <>
+                            <span className="font-semibold text-[var(--fg)]">
+                              {formatExact(ev.totalTokens)} Tokens
+                            </span>
+                            <span className="text-sky-600 dark:text-sky-400">
+                              {t("legendNewInput")} {formatExact(ev.inputTokens)}
+                            </span>
+                            <span className="text-emerald-600 dark:text-emerald-400">
+                              {t("legendCacheRead")} {formatExact(ev.cacheReadTokens)}
+                            </span>
+                            <span className="text-violet-600 dark:text-violet-400">
+                              {t("legendOutput")} {formatExact(ev.outputTokens)}
+                            </span>
+                          </>
+                        ) : (
+                          <span title={t("qoderTokenUnreportedTip")}>
+                            {t("qoderTokenUnreported")} Token
+                          </span>
+                        )}
+                        {ev.credits > 0 && (
+                          <span className="font-medium text-amber-600 dark:text-amber-400">
+                            {formatCredits(ev.credits)} Credits
+                          </span>
+                        )}
                         {ev.contextUsageRatio !== null && (
                           <span>
                             {t("qoderContextRatio")} {(ev.contextUsageRatio * 100).toFixed(1)}%
                           </span>
                         )}
-                        {showEstimatedCost && (
-                          <span>
-                            {ev.pricingMatched ? formatUsd(ev.estimatedCostUsd) : "--"}
-                          </span>
+                        {showEstimatedCost && ev.pricingMatched && (
+                          <span>{formatUsd(ev.estimatedCostUsd)}</span>
                         )}
                       </div>
                     </div>

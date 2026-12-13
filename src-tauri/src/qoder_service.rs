@@ -44,6 +44,8 @@ struct ParsedQoderEvent {
     cache_creation_tokens: u64,
     output_tokens: u64,
     total_tokens: u64,
+    credits: f64,
+    has_token_usage: bool,
     context_usage_ratio: Option<f64>,
 }
 
@@ -62,10 +64,31 @@ struct RawEventRow {
     cache_creation_tokens: u64,
     output_tokens: u64,
     total_tokens: u64,
+    credits: f64,
+    has_token_usage: bool,
     context_usage_ratio: Option<f64>,
 }
 
-/// 清洗 Qoder 自定义模型标识（例如 `qoder-custom-<uuid>/gpt-6.1-sol` -> `gpt-6.1-sol (自定义)`）
+fn is_uuid_like(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    if bytes.len() != 36 {
+        return false;
+    }
+    for (i, &b) in bytes.iter().enumerate() {
+        if matches!(i, 8 | 13 | 18 | 23) {
+            if b != b'-' {
+                return false;
+            }
+        } else if !b.is_ascii_hexdigit() {
+            return false;
+        }
+    }
+    true
+}
+
+/// 清洗 Qoder 模型标识：
+/// - `qoder-custom-<uuid>/gpt-6.1-sol` -> `gpt-6.1-sol (自定义)`
+/// - 标准 36 位 UUID（官方内部通道模型） -> `Qoder 官方模型 (<前8位>)`
 pub fn clean_qoder_model_display(raw: &str) -> String {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -78,6 +101,9 @@ pub fn clean_qoder_model_display(raw: &str) -> String {
                 return format!("{name} (自定义)");
             }
         }
+    }
+    if is_uuid_like(trimmed) {
+        return format!("Qoder 官方模型 ({})", &trimmed[..8]);
     }
     trimmed.to_string()
 }
@@ -190,6 +216,8 @@ impl QoderService {
                 cache_creation_tokens INTEGER NOT NULL,
                 output_tokens INTEGER NOT NULL,
                 total_tokens INTEGER NOT NULL,
+                credits REAL NOT NULL DEFAULT 0,
+                has_token_usage INTEGER NOT NULL DEFAULT 0,
                 context_usage_ratio REAL
             );
 
@@ -201,6 +229,35 @@ impl QoderService {
             ",
         )
         .map_err(|e| format!("初始化 Qoder 缓存表失败: {e}"))?;
+
+        // 向后兼容迁移（v0.7.0 -> v0.7.1）：补齐 credits / has_token_usage 列并清空扫描清单以触发一次完整重扫
+        let mut has_credits_col = false;
+        {
+            let mut stmt = conn
+                .prepare("PRAGMA table_info(qoder_usage_events)")
+                .map_err(|e| format!("检查 Qoder 表结构失败: {e}"))?;
+            let cols = stmt
+                .query_map([], |row| row.get::<_, String>(1))
+                .map_err(|e| format!("读取 Qoder 表列信息失败: {e}"))?;
+            for c in cols.flatten() {
+                if c == "credits" {
+                    has_credits_col = true;
+                    break;
+                }
+            }
+        }
+        if !has_credits_col {
+            conn.execute_batch(
+                "
+                ALTER TABLE qoder_usage_events ADD COLUMN credits REAL NOT NULL DEFAULT 0;
+                ALTER TABLE qoder_usage_events ADD COLUMN has_token_usage INTEGER NOT NULL DEFAULT 0;
+                DELETE FROM qoder_scanned_files;
+                DELETE FROM qoder_usage_events;
+                ",
+            )
+            .map_err(|e| format!("升级 Qoder 缓存表结构失败: {e}"))?;
+        }
+
         Ok(conn)
     }
 
@@ -321,8 +378,8 @@ impl QoderService {
                 bad_lines += 1;
                 continue;
             }
-            // 快速预过滤：只解析可能含 cwd 或 usage 的行，跳过快照/附件大行
-            if detected_cwd.is_some() && !trimmed.contains("\"usage\"") {
+            // 快速预过滤：仅解析 assistant 行或首个含 cwd 的行，跳过快照/附件大行
+            if detected_cwd.is_some() && !trimmed.contains("\"assistant\"") {
                 continue;
             }
 
@@ -346,34 +403,6 @@ impl QoderService {
             let Some(msg) = val.get("message").and_then(|v| v.as_object()) else {
                 continue;
             };
-            let Some(usage) = msg.get("usage").and_then(|v| v.as_object()) else {
-                continue;
-            };
-
-            let raw_input = usage
-                .get("input_tokens")
-                .and_then(|v| v.as_u64())
-                .unwrap_or(0);
-            let cache_read = usage
-                .get("cache_read_input_tokens")
-                .and_then(|v| v.as_u64())
-                .unwrap_or(0);
-            let cache_creation = usage
-                .get("cache_creation_input_tokens")
-                .and_then(|v| v.as_u64())
-                .unwrap_or(0);
-            let output_tokens = usage
-                .get("output_tokens")
-                .and_then(|v| v.as_u64())
-                .unwrap_or(0);
-
-            if raw_input == 0 && output_tokens == 0 && cache_read == 0 {
-                continue;
-            }
-
-            // 实测口径：Qoder 的 input_tokens 已包含 cache_read_input_tokens
-            let fresh_input = raw_input.saturating_sub(cache_read);
-            let total_tokens = raw_input.saturating_add(output_tokens);
 
             let model_raw = msg
                 .get("model")
@@ -382,7 +411,39 @@ impl QoderService {
                 .unwrap_or(UNKNOWN_MODEL_LABEL)
                 .trim()
                 .to_string();
+            // 跳过内部合成占位消息
+            if model_raw.eq_ignore_ascii_case("<synthetic>") {
+                continue;
+            }
             let model_display = clean_qoder_model_display(&model_raw);
+
+            let usage = msg.get("usage").and_then(|v| v.as_object());
+            let raw_input = usage
+                .and_then(|u| u.get("input_tokens"))
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
+            let cache_read = usage
+                .and_then(|u| u.get("cache_read_input_tokens"))
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
+            let cache_creation = usage
+                .and_then(|u| u.get("cache_creation_input_tokens"))
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
+            let output_tokens = usage
+                .and_then(|u| u.get("output_tokens"))
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
+            let credits = usage
+                .and_then(|u| u.get("credits"))
+                .and_then(|v| v.as_f64())
+                .filter(|c| c.is_finite() && *c > 0.0)
+                .unwrap_or(0.0);
+
+            let has_token_usage = raw_input > 0 || output_tokens > 0 || cache_read > 0;
+            // 实测口径：Qoder 的 input_tokens 已包含 cache_read_input_tokens
+            let fresh_input = raw_input.saturating_sub(cache_read);
+            let total_tokens = raw_input.saturating_add(output_tokens);
 
             let timestamp_ms = val
                 .get("timestamp")
@@ -393,15 +454,21 @@ impl QoderService {
             let local_date = self.format_local_date(timestamp_ms);
 
             let context_usage_ratio = usage
-                .get("context_usage_ratio")
+                .and_then(|u| u.get("context_usage_ratio"))
                 .and_then(|v| v.as_f64())
                 .filter(|r| r.is_finite() && *r >= 0.0);
 
-            // 去重键：优先 request_id，其次 message.id，最后回退行号
+            // 去重键：优先 usage.request_id，其次 requestTokenAnchor.requestId，再次 message.id，最后行号
             let unique_part = usage
-                .get("request_id")
+                .and_then(|u| u.get("request_id"))
                 .and_then(|v| v.as_str())
                 .filter(|s| !s.trim().is_empty())
+                .or_else(|| {
+                    val.get("requestTokenAnchor")
+                        .and_then(|a| a.get("requestId"))
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.trim().is_empty())
+                })
                 .or_else(|| {
                     msg.get("id")
                         .and_then(|v| v.as_str())
@@ -411,22 +478,46 @@ impl QoderService {
                 .unwrap_or_else(|| format!("line-{line_idx}"));
             let event_key = format!("{}::{}", meta.session_id, unique_part);
 
-            events_map.insert(
-                event_key.clone(),
-                ParsedQoderEvent {
-                    event_key,
-                    model_raw,
-                    model_display,
-                    timestamp_ms,
-                    local_date,
-                    input_tokens: fresh_input,
-                    cache_read_tokens: cache_read,
-                    cache_creation_tokens: cache_creation,
-                    output_tokens,
-                    total_tokens,
-                    context_usage_ratio,
-                },
-            );
+            // 合并同一流式请求的多条分片：保留非零 Token / 非零 Credits / 最新时间戳
+            if let Some(existing) = events_map.get_mut(&event_key) {
+                if total_tokens > existing.total_tokens {
+                    existing.input_tokens = fresh_input;
+                    existing.cache_read_tokens = cache_read;
+                    existing.cache_creation_tokens = cache_creation;
+                    existing.output_tokens = output_tokens;
+                    existing.total_tokens = total_tokens;
+                }
+                if credits > existing.credits {
+                    existing.credits = credits;
+                }
+                existing.has_token_usage |= has_token_usage;
+                if context_usage_ratio.is_some() {
+                    existing.context_usage_ratio = context_usage_ratio;
+                }
+                if timestamp_ms > existing.timestamp_ms {
+                    existing.timestamp_ms = timestamp_ms;
+                    existing.local_date = local_date;
+                }
+            } else {
+                events_map.insert(
+                    event_key.clone(),
+                    ParsedQoderEvent {
+                        event_key,
+                        model_raw,
+                        model_display,
+                        timestamp_ms,
+                        local_date,
+                        input_tokens: fresh_input,
+                        cache_read_tokens: cache_read,
+                        cache_creation_tokens: cache_creation,
+                        output_tokens,
+                        total_tokens,
+                        credits,
+                        has_token_usage,
+                        context_usage_ratio,
+                    },
+                );
+            }
         }
 
         let project_path = detected_cwd.unwrap_or_else(|| meta.fallback_project.clone());
@@ -536,8 +627,8 @@ impl QoderService {
                             event_key, file_path, session_id, parent_session_id, is_subagent,
                             project_path, model_raw, model_display, timestamp_ms, local_date,
                             input_tokens, cache_read_tokens, cache_creation_tokens,
-                            output_tokens, total_tokens, context_usage_ratio
-                        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+                            output_tokens, total_tokens, credits, has_token_usage, context_usage_ratio
+                        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
                     )
                     .map_err(|e| format!("准备写入 Qoder 事件失败: {e}"))?;
 
@@ -559,6 +650,8 @@ impl QoderService {
                             ev.cache_creation_tokens as i64,
                             ev.output_tokens as i64,
                             ev.total_tokens as i64,
+                            ev.credits,
+                            if ev.has_token_usage { 1 } else { 0 },
                             ev.context_usage_ratio,
                         ])
                         .map_err(|e| format!("写入 Qoder 事件失败: {e}"))?;
@@ -618,7 +711,7 @@ impl QoderService {
             "SELECT event_key, session_id, parent_session_id, is_subagent, project_path,
                     model_raw, model_display, timestamp_ms, local_date,
                     input_tokens, cache_read_tokens, cache_creation_tokens,
-                    output_tokens, total_tokens, context_usage_ratio
+                    output_tokens, total_tokens, credits, has_token_usage, context_usage_ratio
              FROM qoder_usage_events WHERE 1 = 1",
         );
         let mut params_vec: Vec<String> = Vec::new();
@@ -652,7 +745,9 @@ impl QoderService {
                     cache_creation_tokens: row.get::<_, i64>(11)?.max(0) as u64,
                     output_tokens: row.get::<_, i64>(12)?.max(0) as u64,
                     total_tokens: row.get::<_, i64>(13)?.max(0) as u64,
-                    context_usage_ratio: row.get(14)?,
+                    credits: row.get::<_, f64>(14).unwrap_or(0.0).max(0.0),
+                    has_token_usage: row.get::<_, i64>(15).unwrap_or(0) != 0,
+                    context_usage_ratio: row.get(16)?,
                 })
             })
             .map_err(|e| format!("映射 Qoder 事件失败: {e}"))?;
@@ -693,14 +788,24 @@ impl QoderService {
         let events = self.load_events_in_range(&conn, start_date, end_date)?;
 
         let mut totals = UsageMetrics::default();
+        let mut total_credits = 0.0_f64;
+        let mut token_reported_calls = 0_u64;
         let mut any_priced = false;
         let mut root_sessions: HashSet<String> = HashSet::new();
         let mut sub_sessions: HashSet<String> = HashSet::new();
         let mut daily_map: BTreeMap<String, UsageMetrics> = BTreeMap::new();
 
-        let mut proj_acc: HashMap<String, (UsageMetrics, HashSet<String>, bool)> = HashMap::new();
-        let mut model_acc: HashMap<String, (String, UsageMetrics, HashSet<String>, bool)> =
-            HashMap::new();
+        struct AggBucket {
+            display: String,
+            metrics: UsageMetrics,
+            sessions: HashSet<String>,
+            credits: f64,
+            has_token_usage: bool,
+            priced: bool,
+        }
+
+        let mut proj_acc: HashMap<String, AggBucket> = HashMap::new();
+        let mut model_acc: HashMap<String, AggBucket> = HashMap::new();
 
         for ev in &events {
             let (cost, matched) = estimate_qoder_cost(
@@ -710,15 +815,20 @@ impl QoderService {
                 ev.output_tokens,
                 pricing,
             );
-            if matched {
+            let priced_ev = matched && ev.has_token_usage;
+            if priced_ev {
                 any_priced = true;
             }
+            if ev.has_token_usage {
+                token_reported_calls += 1;
+            }
+            total_credits += ev.credits;
 
             totals.add_event(
                 ev.input_tokens,
                 ev.cache_read_tokens,
                 ev.output_tokens,
-                cost,
+                if priced_ev { cost } else { 0.0 },
                 0,
             );
             root_sessions.insert(ev.parent_session_id.clone());
@@ -733,46 +843,58 @@ impl QoderService {
                     ev.input_tokens,
                     ev.cache_read_tokens,
                     ev.output_tokens,
-                    cost,
+                    if priced_ev { cost } else { 0.0 },
                     0,
                 );
 
             let p = proj_acc
                 .entry(ev.project_path.clone())
-                .or_insert_with(|| (UsageMetrics::default(), HashSet::new(), false));
-            p.0.add_event(
+                .or_insert_with(|| AggBucket {
+                    display: extract_project_short_name(&ev.project_path),
+                    metrics: UsageMetrics::default(),
+                    sessions: HashSet::new(),
+                    credits: 0.0,
+                    has_token_usage: false,
+                    priced: false,
+                });
+            p.metrics.add_event(
                 ev.input_tokens,
                 ev.cache_read_tokens,
                 ev.output_tokens,
-                cost,
+                if priced_ev { cost } else { 0.0 },
                 0,
             );
-            p.1.insert(ev.parent_session_id.clone());
-            p.2 |= matched;
+            p.sessions.insert(ev.parent_session_id.clone());
+            p.credits += ev.credits;
+            p.has_token_usage |= ev.has_token_usage;
+            p.priced |= priced_ev;
 
             let m = model_acc
                 .entry(ev.model_raw.clone())
-                .or_insert_with(|| {
-                    (
-                        ev.model_display.clone(),
-                        UsageMetrics::default(),
-                        HashSet::new(),
-                        false,
-                    )
+                .or_insert_with(|| AggBucket {
+                    display: ev.model_display.clone(),
+                    metrics: UsageMetrics::default(),
+                    sessions: HashSet::new(),
+                    credits: 0.0,
+                    has_token_usage: false,
+                    priced: false,
                 });
-            m.1.add_event(
+            m.metrics.add_event(
                 ev.input_tokens,
                 ev.cache_read_tokens,
                 ev.output_tokens,
-                cost,
+                if priced_ev { cost } else { 0.0 },
                 0,
             );
-            m.2.insert(ev.parent_session_id.clone());
-            m.3 |= matched;
+            m.sessions.insert(ev.parent_session_id.clone());
+            m.credits += ev.credits;
+            m.has_token_usage |= ev.has_token_usage;
+            m.priced |= priced_ev;
         }
 
         totals.finalize();
         let grand_tokens = totals.total_tokens.max(1) as f64;
+        let grand_calls = totals.calls.max(1) as f64;
 
         let daily_series: Vec<TrendPoint> = daily_map
             .into_iter()
@@ -790,47 +912,69 @@ impl QoderService {
             })
             .collect();
 
+        let sort_items = |a: &QoderBreakdownItem, b: &QoderBreakdownItem| {
+            b.metrics
+                .total_tokens
+                .cmp(&a.metrics.total_tokens)
+                .then_with(|| {
+                    b.credits
+                        .partial_cmp(&a.credits)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+                .then_with(|| b.metrics.calls.cmp(&a.metrics.calls))
+        };
+
         let mut top_projects: Vec<QoderBreakdownItem> = proj_acc
             .into_iter()
-            .map(|(path, (mut m, sessions, priced))| {
-                m.finalize();
-                let share = m.total_tokens as f64 / grand_tokens;
+            .map(|(path, mut acc)| {
+                acc.metrics.finalize();
+                let share = acc.metrics.total_tokens as f64 / grand_tokens;
+                let call_share = acc.metrics.calls as f64 / grand_calls;
                 QoderBreakdownItem {
-                    label: extract_project_short_name(&path),
+                    label: acc.display,
                     subtitle: path.clone(),
                     key: path,
-                    sessions: sessions.len() as u64,
-                    metrics: m,
+                    sessions: acc.sessions.len() as u64,
+                    metrics: acc.metrics,
                     share_ratio: share,
-                    pricing_matched: priced,
+                    call_share_ratio: call_share,
+                    credits: acc.credits,
+                    has_token_usage: acc.has_token_usage,
+                    pricing_matched: acc.priced,
                 }
             })
             .collect();
-        top_projects.sort_by(|a, b| b.metrics.total_tokens.cmp(&a.metrics.total_tokens));
-        top_projects.truncate(6);
+        top_projects.sort_by(sort_items);
+        top_projects.truncate(8);
 
         let mut top_models: Vec<QoderBreakdownItem> = model_acc
             .into_iter()
-            .map(|(raw, (display, mut m, sessions, priced))| {
-                m.finalize();
-                let share = m.total_tokens as f64 / grand_tokens;
+            .map(|(raw, mut acc)| {
+                acc.metrics.finalize();
+                let share = acc.metrics.total_tokens as f64 / grand_tokens;
+                let call_share = acc.metrics.calls as f64 / grand_calls;
                 QoderBreakdownItem {
                     key: raw.clone(),
-                    label: display,
+                    label: acc.display,
                     subtitle: raw,
-                    sessions: sessions.len() as u64,
-                    metrics: m,
+                    sessions: acc.sessions.len() as u64,
+                    metrics: acc.metrics,
                     share_ratio: share,
-                    pricing_matched: priced,
+                    call_share_ratio: call_share,
+                    credits: acc.credits,
+                    has_token_usage: acc.has_token_usage,
+                    pricing_matched: acc.priced,
                 }
             })
             .collect();
-        top_models.sort_by(|a, b| b.metrics.total_tokens.cmp(&a.metrics.total_tokens));
-        top_models.truncate(6);
+        top_models.sort_by(sort_items);
+        top_models.truncate(8);
 
         Ok(QoderOverviewResponse {
             dir_detected,
             totals,
+            total_credits,
+            token_reported_calls,
             total_sessions: root_sessions.len() as u64,
             subagent_sessions: sub_sessions.len() as u64,
             active_days: daily_series.len() as u64,
@@ -853,10 +997,19 @@ impl QoderService {
         let conn = self.open_cache_db()?;
         let events = self.load_events_in_range(&conn, start_date, end_date)?;
 
+        struct AggBucket {
+            display: String,
+            metrics: UsageMetrics,
+            sessions: HashSet<String>,
+            credits: f64,
+            has_token_usage: bool,
+            priced: bool,
+        }
+
         let mut totals = UsageMetrics::default();
-        let mut proj_acc: HashMap<String, (UsageMetrics, HashSet<String>, bool)> = HashMap::new();
-        let mut model_acc: HashMap<String, (String, UsageMetrics, HashSet<String>, bool)> =
-            HashMap::new();
+        let mut total_credits = 0.0_f64;
+        let mut proj_acc: HashMap<String, AggBucket> = HashMap::new();
+        let mut model_acc: HashMap<String, AggBucket> = HashMap::new();
 
         for ev in &events {
             let (cost, matched) = estimate_qoder_cost(
@@ -866,90 +1019,126 @@ impl QoderService {
                 ev.output_tokens,
                 pricing,
             );
+            let priced_ev = matched && ev.has_token_usage;
+            let eff_cost = if priced_ev { cost } else { 0.0 };
+            total_credits += ev.credits;
             totals.add_event(
                 ev.input_tokens,
                 ev.cache_read_tokens,
                 ev.output_tokens,
-                cost,
+                eff_cost,
                 0,
             );
 
             let p = proj_acc
                 .entry(ev.project_path.clone())
-                .or_insert_with(|| (UsageMetrics::default(), HashSet::new(), false));
-            p.0.add_event(
+                .or_insert_with(|| AggBucket {
+                    display: extract_project_short_name(&ev.project_path),
+                    metrics: UsageMetrics::default(),
+                    sessions: HashSet::new(),
+                    credits: 0.0,
+                    has_token_usage: false,
+                    priced: false,
+                });
+            p.metrics.add_event(
                 ev.input_tokens,
                 ev.cache_read_tokens,
                 ev.output_tokens,
-                cost,
+                eff_cost,
                 0,
             );
-            p.1.insert(ev.parent_session_id.clone());
-            p.2 |= matched;
+            p.sessions.insert(ev.parent_session_id.clone());
+            p.credits += ev.credits;
+            p.has_token_usage |= ev.has_token_usage;
+            p.priced |= priced_ev;
 
             let m = model_acc
                 .entry(ev.model_raw.clone())
-                .or_insert_with(|| {
-                    (
-                        ev.model_display.clone(),
-                        UsageMetrics::default(),
-                        HashSet::new(),
-                        false,
-                    )
+                .or_insert_with(|| AggBucket {
+                    display: ev.model_display.clone(),
+                    metrics: UsageMetrics::default(),
+                    sessions: HashSet::new(),
+                    credits: 0.0,
+                    has_token_usage: false,
+                    priced: false,
                 });
-            m.1.add_event(
+            m.metrics.add_event(
                 ev.input_tokens,
                 ev.cache_read_tokens,
                 ev.output_tokens,
-                cost,
+                eff_cost,
                 0,
             );
-            m.2.insert(ev.parent_session_id.clone());
-            m.3 |= matched;
+            m.sessions.insert(ev.parent_session_id.clone());
+            m.credits += ev.credits;
+            m.has_token_usage |= ev.has_token_usage;
+            m.priced |= priced_ev;
         }
 
         totals.finalize();
         let grand_tokens = totals.total_tokens.max(1) as f64;
+        let grand_calls = totals.calls.max(1) as f64;
+
+        let sort_items = |a: &QoderBreakdownItem, b: &QoderBreakdownItem| {
+            b.metrics
+                .total_tokens
+                .cmp(&a.metrics.total_tokens)
+                .then_with(|| {
+                    b.credits
+                        .partial_cmp(&a.credits)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+                .then_with(|| b.metrics.calls.cmp(&a.metrics.calls))
+        };
 
         let mut projects: Vec<QoderBreakdownItem> = proj_acc
             .into_iter()
-            .map(|(path, (mut m, sessions, priced))| {
-                m.finalize();
-                let share = m.total_tokens as f64 / grand_tokens;
+            .map(|(path, mut acc)| {
+                acc.metrics.finalize();
+                let share = acc.metrics.total_tokens as f64 / grand_tokens;
+                let call_share = acc.metrics.calls as f64 / grand_calls;
                 QoderBreakdownItem {
-                    label: extract_project_short_name(&path),
+                    label: acc.display,
                     subtitle: path.clone(),
                     key: path,
-                    sessions: sessions.len() as u64,
-                    metrics: m,
+                    sessions: acc.sessions.len() as u64,
+                    metrics: acc.metrics,
                     share_ratio: share,
-                    pricing_matched: priced,
+                    call_share_ratio: call_share,
+                    credits: acc.credits,
+                    has_token_usage: acc.has_token_usage,
+                    pricing_matched: acc.priced,
                 }
             })
             .collect();
-        projects.sort_by(|a, b| b.metrics.total_tokens.cmp(&a.metrics.total_tokens));
+        projects.sort_by(sort_items);
 
         let mut models: Vec<QoderBreakdownItem> = model_acc
             .into_iter()
-            .map(|(raw, (display, mut m, sessions, priced))| {
-                m.finalize();
-                let share = m.total_tokens as f64 / grand_tokens;
+            .map(|(raw, mut acc)| {
+                acc.metrics.finalize();
+                let share = acc.metrics.total_tokens as f64 / grand_tokens;
+                let call_share = acc.metrics.calls as f64 / grand_calls;
                 QoderBreakdownItem {
                     key: raw.clone(),
-                    label: display,
+                    label: acc.display,
                     subtitle: raw,
-                    sessions: sessions.len() as u64,
-                    metrics: m,
+                    sessions: acc.sessions.len() as u64,
+                    metrics: acc.metrics,
                     share_ratio: share,
-                    pricing_matched: priced,
+                    call_share_ratio: call_share,
+                    credits: acc.credits,
+                    has_token_usage: acc.has_token_usage,
+                    pricing_matched: acc.priced,
                 }
             })
             .collect();
-        models.sort_by(|a, b| b.metrics.total_tokens.cmp(&a.metrics.total_tokens));
+        models.sort_by(sort_items);
 
         Ok(QoderBreakdownResponse {
             dir_detected,
             totals,
+            total_credits,
             projects,
             models,
         })
@@ -975,16 +1164,20 @@ impl QoderService {
             last_activity_ms: i64,
             last_local_date: String,
             metrics: UsageMetrics,
+            credits: f64,
+            has_token_usage: bool,
             pricing_matched: bool,
-            model_tokens: HashMap<String, u64>,
+            model_weight: HashMap<String, (u64, u64)>,
             subagents: HashMap<String, SubAcc>,
         }
         struct SubAcc {
             started_at_ms: i64,
             last_activity_ms: i64,
             metrics: UsageMetrics,
+            credits: f64,
+            has_token_usage: bool,
             pricing_matched: bool,
-            model_tokens: HashMap<String, u64>,
+            model_weight: HashMap<String, (u64, u64)>,
         }
 
         let mut roots: HashMap<String, RootAcc> = HashMap::new();
@@ -999,6 +1192,8 @@ impl QoderService {
                 ev.output_tokens,
                 pricing,
             );
+            let priced_ev = matched && ev.has_token_usage;
+            let eff_cost = if priced_ev { cost } else { 0.0 };
             all_projects.insert(ev.project_path.clone());
             all_models.insert(ev.model_display.clone());
 
@@ -1010,8 +1205,10 @@ impl QoderService {
                     last_activity_ms: ev.timestamp_ms,
                     last_local_date: ev.local_date.clone(),
                     metrics: UsageMetrics::default(),
+                    credits: 0.0,
+                    has_token_usage: false,
                     pricing_matched: false,
-                    model_tokens: HashMap::new(),
+                    model_weight: HashMap::new(),
                     subagents: HashMap::new(),
                 });
 
@@ -1026,14 +1223,18 @@ impl QoderService {
                 ev.input_tokens,
                 ev.cache_read_tokens,
                 ev.output_tokens,
-                cost,
+                eff_cost,
                 0,
             );
-            root.pricing_matched |= matched;
-            *root
-                .model_tokens
+            root.credits += ev.credits;
+            root.has_token_usage |= ev.has_token_usage;
+            root.pricing_matched |= priced_ev;
+            let mw = root
+                .model_weight
                 .entry(ev.model_display.clone())
-                .or_insert(0) += ev.total_tokens;
+                .or_insert((0, 0));
+            mw.0 += ev.total_tokens;
+            mw.1 += 1;
 
             if ev.is_subagent {
                 let sub = root
@@ -1043,8 +1244,10 @@ impl QoderService {
                         started_at_ms: ev.timestamp_ms,
                         last_activity_ms: ev.timestamp_ms,
                         metrics: UsageMetrics::default(),
+                        credits: 0.0,
+                        has_token_usage: false,
                         pricing_matched: false,
-                        model_tokens: HashMap::new(),
+                        model_weight: HashMap::new(),
                     });
                 if ev.timestamp_ms < sub.started_at_ms {
                     sub.started_at_ms = ev.timestamp_ms;
@@ -1056,13 +1259,18 @@ impl QoderService {
                     ev.input_tokens,
                     ev.cache_read_tokens,
                     ev.output_tokens,
-                    cost,
+                    eff_cost,
                     0,
                 );
-                sub.pricing_matched |= matched;
-                *sub.model_tokens
+                sub.credits += ev.credits;
+                sub.has_token_usage |= ev.has_token_usage;
+                sub.pricing_matched |= priced_ev;
+                let smw = sub
+                    .model_weight
                     .entry(ev.model_display.clone())
-                    .or_insert(0) += ev.total_tokens;
+                    .or_insert((0, 0));
+                smw.0 += ev.total_tokens;
+                smw.1 += 1;
             }
         }
 
@@ -1070,7 +1278,8 @@ impl QoderService {
             .into_iter()
             .map(|(sid, mut acc)| {
                 acc.metrics.finalize();
-                let mut model_pairs: Vec<(String, u64)> = acc.model_tokens.into_iter().collect();
+                let mut model_pairs: Vec<(String, (u64, u64))> =
+                    acc.model_weight.into_iter().collect();
                 model_pairs.sort_by(|a, b| b.1.cmp(&a.1));
                 let primary_model = model_pairs
                     .first()
@@ -1087,9 +1296,9 @@ impl QoderService {
                         let sub_sz = file_sizes.get(&sub_id).copied().unwrap_or(0);
                         total_size = total_size.saturating_add(sub_sz);
                         let sub_primary = s_acc
-                            .model_tokens
+                            .model_weight
                             .into_iter()
-                            .max_by_key(|(_, t)| *t)
+                            .max_by_key(|(_, w)| *w)
                             .map(|(m, _)| m)
                             .unwrap_or_else(|| UNKNOWN_MODEL_LABEL.to_string());
                         QoderSubagentSummary {
@@ -1100,6 +1309,8 @@ impl QoderService {
                             started_at_ms: s_acc.started_at_ms,
                             last_activity_ms: s_acc.last_activity_ms,
                             metrics: s_acc.metrics,
+                            credits: s_acc.credits,
+                            has_token_usage: s_acc.has_token_usage,
                             pricing_matched: s_acc.pricing_matched,
                         }
                     })
@@ -1118,6 +1329,8 @@ impl QoderService {
                     last_activity_ms: acc.last_activity_ms,
                     log_size_bytes: total_size,
                     metrics: acc.metrics,
+                    credits: acc.credits,
+                    has_token_usage: acc.has_token_usage,
                     pricing_matched: acc.pricing_matched,
                     subagent_count: subagents.len() as u64,
                     subagents,
@@ -1175,7 +1388,7 @@ impl QoderService {
                 "SELECT event_key, session_id, parent_session_id, is_subagent, project_path,
                         model_raw, model_display, timestamp_ms, local_date,
                         input_tokens, cache_read_tokens, cache_creation_tokens,
-                        output_tokens, total_tokens, context_usage_ratio
+                        output_tokens, total_tokens, credits, has_token_usage, context_usage_ratio
                  FROM qoder_usage_events
                  WHERE parent_session_id = ?1 OR session_id = ?1
                  ORDER BY timestamp_ms ASC",
@@ -1199,7 +1412,9 @@ impl QoderService {
                     cache_creation_tokens: row.get::<_, i64>(11)?.max(0) as u64,
                     output_tokens: row.get::<_, i64>(12)?.max(0) as u64,
                     total_tokens: row.get::<_, i64>(13)?.max(0) as u64,
-                    context_usage_ratio: row.get(14)?,
+                    credits: row.get::<_, f64>(14).unwrap_or(0.0).max(0.0),
+                    has_token_usage: row.get::<_, i64>(15).unwrap_or(0) != 0,
+                    context_usage_ratio: row.get(16)?,
                 })
             })
             .map_err(|e| format!("映射 Qoder 会话详情失败: {e}"))?
@@ -1220,8 +1435,10 @@ impl QoderService {
             .unwrap_or(0);
 
         let mut metrics = UsageMetrics::default();
+        let mut total_credits = 0.0_f64;
+        let mut any_token = false;
         let mut any_priced = false;
-        let mut model_tokens: HashMap<String, u64> = HashMap::new();
+        let mut model_weight: HashMap<String, (u64, u64)> = HashMap::new();
         let mut events = Vec::with_capacity(rows.len());
 
         let project_path = rows[0].project_path.clone();
@@ -1236,15 +1453,23 @@ impl QoderService {
                 ev.output_tokens,
                 pricing,
             );
-            any_priced |= matched;
+            let priced_ev = matched && ev.has_token_usage;
+            let eff_cost = if priced_ev { cost } else { 0.0 };
+            any_priced |= priced_ev;
+            any_token |= ev.has_token_usage;
+            total_credits += ev.credits;
             metrics.add_event(
                 ev.input_tokens,
                 ev.cache_read_tokens,
                 ev.output_tokens,
-                cost,
+                eff_cost,
                 0,
             );
-            *model_tokens.entry(ev.model_display.clone()).or_insert(0) += ev.total_tokens;
+            let mw = model_weight
+                .entry(ev.model_display.clone())
+                .or_insert((0, 0));
+            mw.0 += ev.total_tokens;
+            mw.1 += 1;
 
             events.push(QoderSessionCallEvent {
                 event_key: ev.event_key,
@@ -1261,15 +1486,17 @@ impl QoderService {
                 cache_creation_tokens: ev.cache_creation_tokens,
                 output_tokens: ev.output_tokens,
                 total_tokens: ev.total_tokens,
+                credits: ev.credits,
+                has_token_usage: ev.has_token_usage,
                 context_usage_ratio: ev.context_usage_ratio,
-                estimated_cost_usd: cost,
-                pricing_matched: matched,
+                estimated_cost_usd: eff_cost,
+                pricing_matched: priced_ev,
             });
         }
         metrics.finalize();
-        let primary_model = model_tokens
+        let primary_model = model_weight
             .into_iter()
-            .max_by_key(|(_, t)| *t)
+            .max_by_key(|(_, w)| *w)
             .map(|(m, _)| m)
             .unwrap_or_else(|| UNKNOWN_MODEL_LABEL.to_string());
 
@@ -1283,6 +1510,8 @@ impl QoderService {
             last_activity_ms,
             log_size_bytes: file_size.max(0) as u64,
             metrics,
+            credits: total_credits,
+            has_token_usage: any_token,
             pricing_matched: any_priced,
             events,
         })

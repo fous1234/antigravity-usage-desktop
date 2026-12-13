@@ -383,6 +383,15 @@ const zhCN = {
   qoderSettingsBrowseTitle: "选择 Qoder projects 目录",
   qoderSettingsRebuild: "重建 Qoder 本地缓存",
   qoderUnpricedHint: "未配置单价",
+  qoderKpiCredits: "官方积分 (Credits)",
+  qoderKpiCreditsSub: "来自 auto / dfmodel 等官方模型上报",
+  qoderReportedCallsHint: "含 {reported} 次已上报 Token",
+  qoderTokenUnreported: "未上报",
+  qoderTokenUnreportedTip: "Qoder 客户端未在本地日志写入该官方模型的 Token 数量，仅保留调用次数与会话记录",
+  qoderTrendByTokens: "按 Token",
+  qoderTrendByCalls: "按调用次数",
+  qoderColCredits: "官方积分",
+  qoderMetricCalls: "{count} 次调用",
 } as const;
 
 export type I18nKey = keyof typeof zhCN;
@@ -761,6 +770,15 @@ const enUS: Record<I18nKey, string> = {
   qoderSettingsBrowseTitle: "Select Qoder projects directory",
   qoderSettingsRebuild: "Rebuild Qoder Local Cache",
   qoderUnpricedHint: "No pricing rule",
+  qoderKpiCredits: "Official Credits",
+  qoderKpiCreditsSub: "Reported by auto / dfmodel official models",
+  qoderReportedCallsHint: "{reported} calls with token usage",
+  qoderTokenUnreported: "Unreported",
+  qoderTokenUnreportedTip: "Qoder client does not write token counts locally for this official model; call count & sessions are preserved",
+  qoderTrendByTokens: "By Tokens",
+  qoderTrendByCalls: "By Calls",
+  qoderColCredits: "Credits",
+  qoderMetricCalls: "{count} calls",
 };
 
 interface I18nContextValue {

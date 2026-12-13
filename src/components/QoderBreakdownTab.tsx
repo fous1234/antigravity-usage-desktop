@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from "recharts";
 import { Cpu, FolderGit2, Settings } from "lucide-react";
 import {
+  formatCredits,
   formatExact,
   formatPercent,
   formatTokens,
@@ -37,7 +38,7 @@ export function QoderBreakdownTab({
 }: Props) {
   const { t } = useI18n();
   const [mode, setMode] = useState<"projects" | "models">("projects");
-  const [sortField, setSortField] = useState<"tokens" | "calls" | "cache" | "cost">("tokens");
+  const [sortField, setSortField] = useState<"calls" | "tokens" | "credits" | "cache" | "cost">("calls");
   const [sortDesc, setSortDesc] = useState(true);
 
   const items = useMemo<QoderBreakdownItem[]>(() => {
@@ -45,8 +46,9 @@ export function QoderBreakdownTab({
     const copy = [...raw];
     copy.sort((a, b) => {
       let diff = 0;
-      if (sortField === "tokens") diff = a.metrics.totalTokens - b.metrics.totalTokens;
-      else if (sortField === "calls") diff = a.metrics.calls - b.metrics.calls;
+      if (sortField === "calls") diff = a.metrics.calls - b.metrics.calls;
+      else if (sortField === "tokens") diff = a.metrics.totalTokens - b.metrics.totalTokens;
+      else if (sortField === "credits") diff = a.credits - b.credits;
       else if (sortField === "cache") diff = a.metrics.cacheHitRate - b.metrics.cacheHitRate;
       else diff = a.metrics.estimatedCostUsd - b.metrics.estimatedCostUsd;
       return sortDesc ? -diff : diff;
@@ -74,7 +76,7 @@ export function QoderBreakdownTab({
     );
   }
 
-  const toggleSort = (field: "tokens" | "calls" | "cache" | "cost") => {
+  const toggleSort = (field: "calls" | "tokens" | "credits" | "cache" | "cost") => {
     if (sortField === field) {
       setSortDesc((v) => !v);
     } else {
@@ -83,10 +85,11 @@ export function QoderBreakdownTab({
     }
   };
 
+  // 环形图默认按调用次数展示（覆盖全部模型，避免未上报 Token 的官方模型在环形图中消失）
   const pieData = items.slice(0, 8).map((item) => ({
     name: item.label,
-    value: item.metrics.totalTokens,
-    shareRatio: item.shareRatio,
+    value: item.metrics.calls,
+    shareRatio: item.callShareRatio,
   }));
 
   return (
@@ -175,7 +178,9 @@ export function QoderBreakdownTab({
                     <span className="truncate font-mono">{entry.name}</span>
                   </div>
                   <div className="flex items-center gap-3 tabular-nums shrink-0">
-                    <span className="font-medium">{formatTokens(entry.value)}</span>
+                    <span className="font-medium">
+                      {t("qoderMetricCalls", { count: entry.value })}
+                    </span>
                     <span className="text-[var(--fg-muted)] w-12 text-right">
                       {(entry.shareRatio * 100).toFixed(1)}%
                     </span>
@@ -200,7 +205,9 @@ export function QoderBreakdownTab({
                     <th className="text-right font-medium px-3 py-3 cursor-pointer" onClick={() => toggleSort("tokens")}>
                       {t("colTotalTokens")}
                     </th>
-                    <th className="text-right font-medium px-3 py-3">{t("colShare")}</th>
+                    <th className="text-right font-medium px-3 py-3 cursor-pointer" onClick={() => toggleSort("credits")}>
+                      {t("qoderColCredits")}
+                    </th>
                     <th className="text-right font-medium px-3 py-3">{t("legendNewInput")}</th>
                     <th className="text-right font-medium px-3 py-3">{t("legendCacheRead")}</th>
                     <th className="text-right font-medium px-3 py-3">{t("legendOutput")}</th>
@@ -227,24 +234,37 @@ export function QoderBreakdownTab({
                           </div>
                         )}
                       </td>
-                      <td className="text-right px-3 py-3 tabular-nums">{item.metrics.calls}</td>
-                      <td className="text-right px-3 py-3 tabular-nums font-semibold" title={formatExact(item.metrics.totalTokens)}>
-                        {formatTokens(item.metrics.totalTokens)}
+                      <td className="text-right px-3 py-3 tabular-nums font-medium">{item.metrics.calls}</td>
+                      <td
+                        className="text-right px-3 py-3 tabular-nums font-semibold"
+                        title={
+                          item.hasTokenUsage
+                            ? formatExact(item.metrics.totalTokens)
+                            : t("qoderTokenUnreportedTip")
+                        }
+                      >
+                        {item.hasTokenUsage ? (
+                          formatTokens(item.metrics.totalTokens)
+                        ) : (
+                          <span className="text-[11px] font-normal text-[var(--fg-muted)]">
+                            {t("qoderTokenUnreported")}
+                          </span>
+                        )}
                       </td>
-                      <td className="text-right px-3 py-3 tabular-nums text-[var(--fg-muted)]">
-                        {(item.shareRatio * 100).toFixed(1)}%
+                      <td className="text-right px-3 py-3 tabular-nums text-amber-600 dark:text-amber-400">
+                        {formatCredits(item.credits)}
                       </td>
                       <td className="text-right px-3 py-3 tabular-nums text-sky-600 dark:text-sky-400">
-                        {formatTokens(item.metrics.inputTokens)}
+                        {item.hasTokenUsage ? formatTokens(item.metrics.inputTokens) : "--"}
                       </td>
                       <td className="text-right px-3 py-3 tabular-nums text-emerald-600 dark:text-emerald-400">
-                        {formatTokens(item.metrics.cacheReadTokens)}
+                        {item.hasTokenUsage ? formatTokens(item.metrics.cacheReadTokens) : "--"}
                       </td>
                       <td className="text-right px-3 py-3 tabular-nums text-violet-600 dark:text-violet-400">
-                        {formatTokens(item.metrics.outputTokens)}
+                        {item.hasTokenUsage ? formatTokens(item.metrics.outputTokens) : "--"}
                       </td>
                       <td className="text-right px-3 py-3 tabular-nums">
-                        {formatPercent(item.metrics.cacheHitRate)}
+                        {item.hasTokenUsage ? formatPercent(item.metrics.cacheHitRate) : "--"}
                       </td>
                       {showEstimatedCost && (
                         <td className="text-right px-4 py-3 tabular-nums">

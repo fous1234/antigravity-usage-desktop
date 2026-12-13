@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   Bar,
   BarChart,
@@ -9,6 +10,7 @@ import {
 } from "recharts";
 import { Cpu, FolderGit2, Layers, Settings } from "lucide-react";
 import {
+  formatCredits,
   formatExact,
   formatPercent,
   formatTokens,
@@ -31,6 +33,7 @@ export function QoderOverviewTab({
   onGoSettings,
 }: Props) {
   const { t } = useI18n();
+  const [trendMode, setTrendMode] = useState<"calls" | "tokens">("calls");
 
   if (!qoderEnabled) {
     return (
@@ -84,36 +87,33 @@ export function QoderOverviewTab({
             className="text-2xl font-bold tracking-tight mt-1 tabular-nums"
             title={formatExact(totals.totalTokens)}
           >
-            {formatTokens(totals.totalTokens)}
+            {totals.totalTokens > 0 ? formatTokens(totals.totalTokens) : t("qoderTokenUnreported")}
           </div>
           <div className="text-[11px] text-[var(--fg-muted)] mt-1.5 tabular-nums">
             {t("kpiTotalTokensSub", {
               calls: totals.calls,
               sessions: data.totalSessions,
             })}
+            {data.tokenReportedCalls < totals.calls && (
+              <> · {t("qoderReportedCallsHint", { reported: data.tokenReportedCalls })}</>
+            )}
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4">
+          <div className="text-xs text-[var(--fg-muted)]">{t("qoderKpiCredits")}</div>
+          <div className="text-2xl font-bold tracking-tight mt-1 tabular-nums text-amber-600 dark:text-amber-400">
+            {formatCredits(data.totalCredits)}
+          </div>
+          <div className="text-[11px] text-[var(--fg-muted)] mt-1.5 tabular-nums">
+            {t("qoderKpiCreditsSub")}
           </div>
         </div>
 
         <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4">
           <div className="text-xs text-[var(--fg-muted)]">{t("kpiCacheHit")}</div>
           <div className="text-2xl font-bold tracking-tight mt-1 tabular-nums text-emerald-600 dark:text-emerald-400">
-            {formatPercent(totals.cacheHitRate)}
-          </div>
-          <div className="text-[11px] text-[var(--fg-muted)] mt-1.5 tabular-nums">
-            {t("kpiCacheHitSub", {
-              cache: formatTokens(totals.cacheReadTokens),
-              input: formatTokens(totals.inputTokens),
-            })}
-          </div>
-        </div>
-
-        <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4">
-          <div className="text-xs text-[var(--fg-muted)]">{t("kpiOutput")}</div>
-          <div
-            className="text-2xl font-bold tracking-tight mt-1 tabular-nums text-violet-600 dark:text-violet-400"
-            title={formatExact(totals.outputTokens)}
-          >
-            {formatTokens(totals.outputTokens)}
+            {totals.totalInputTokens > 0 ? formatPercent(totals.cacheHitRate) : "--"}
           </div>
           <div className="text-[11px] text-[var(--fg-muted)] mt-1.5 tabular-nums">
             {t("kpiActiveDaysExact", { days: data.activeDays })} ·{" "}
@@ -133,9 +133,12 @@ export function QoderOverviewTab({
           </div>
         ) : (
           <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4">
-            <div className="text-xs text-[var(--fg-muted)]">{t("kpiActiveSessions")}</div>
-            <div className="text-2xl font-bold tracking-tight mt-1 tabular-nums">
-              {data.totalSessions}
+            <div className="text-xs text-[var(--fg-muted)]">{t("kpiOutput")}</div>
+            <div
+              className="text-2xl font-bold tracking-tight mt-1 tabular-nums text-violet-600 dark:text-violet-400"
+              title={formatExact(totals.outputTokens)}
+            >
+              {totals.outputTokens > 0 ? formatTokens(totals.outputTokens) : "--"}
             </div>
             <div className="text-[11px] text-[var(--fg-muted)] mt-1.5 tabular-nums">
               {t("qoderSubagentCount", { count: data.subagentSessions })}
@@ -173,13 +176,39 @@ export function QoderOverviewTab({
         </div>
       </div>
 
-      {/* 按日趋势图 */}
+      {/* 按日趋势图（支持按调用次数 / 按 Token 切换，确保未上报 Token 的历史日期也完整可见） */}
       <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="text-sm font-semibold">{t("trendTitle")}</h2>
-          <span className="text-[11px] text-[var(--fg-muted)] tabular-nums">
-            {data.dailySeries.length} {t("kpiActiveDaysExact", { days: data.activeDays })}
-          </span>
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+          <div className="flex items-center gap-2.5">
+            <h2 className="text-sm font-semibold">{t("trendTitle")}</h2>
+            <span className="text-[11px] text-[var(--fg-muted)] tabular-nums">
+              {t("kpiActiveDaysExact", { days: data.activeDays })}
+            </span>
+          </div>
+          <div className="inline-flex rounded-full border border-[var(--border)] p-0.5 bg-[var(--surface-muted)] text-[11px]">
+            <button
+              type="button"
+              onClick={() => setTrendMode("calls")}
+              className={`px-2.5 py-1 rounded-full transition cursor-pointer ${
+                trendMode === "calls"
+                  ? "bg-[var(--surface)] text-[var(--fg)] font-medium shadow-xs"
+                  : "text-[var(--fg-muted)] hover:text-[var(--fg)]"
+              }`}
+            >
+              {t("qoderTrendByCalls")}
+            </button>
+            <button
+              type="button"
+              onClick={() => setTrendMode("tokens")}
+              className={`px-2.5 py-1 rounded-full transition cursor-pointer ${
+                trendMode === "tokens"
+                  ? "bg-[var(--surface)] text-[var(--fg)] font-medium shadow-xs"
+                  : "text-[var(--fg-muted)] hover:text-[var(--fg)]"
+              }`}
+            >
+              {t("qoderTrendByTokens")}
+            </button>
+          </div>
         </div>
         {data.dailySeries.length === 0 ? (
           <div className="h-56 flex items-center justify-center text-xs text-[var(--fg-muted)]">
@@ -191,7 +220,13 @@ export function QoderOverviewTab({
               <BarChart data={data.dailySeries} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="currentColor" opacity={0.1} />
                 <XAxis dataKey="bucket" tick={{ fontSize: 11 }} />
-                <YAxis tickFormatter={(v) => formatTokens(Number(v))} tick={{ fontSize: 11 }} width={56} />
+                <YAxis
+                  tickFormatter={(v) =>
+                    trendMode === "calls" ? String(v) : formatTokens(Number(v))
+                  }
+                  tick={{ fontSize: 11 }}
+                  width={56}
+                />
                 <Tooltip
                   contentStyle={{
                     borderRadius: 12,
@@ -207,9 +242,20 @@ export function QoderOverviewTab({
                     String(name ?? ""),
                   ]}
                 />
-                <Bar dataKey="inputTokens" name={t("legendNewInput")} stackId="a" fill="#0ea5e9" radius={[0, 0, 0, 0]} />
-                <Bar dataKey="cacheReadTokens" name={t("legendCacheRead")} stackId="a" fill="#10b981" />
-                <Bar dataKey="outputTokens" name={t("legendOutput")} stackId="a" fill="#8b5cf6" radius={[4, 4, 0, 0]} />
+                {trendMode === "calls" ? (
+                  <Bar
+                    dataKey="calls"
+                    name={t("colCalls")}
+                    fill="#6366f1"
+                    radius={[4, 4, 0, 0]}
+                  />
+                ) : (
+                  <>
+                    <Bar dataKey="inputTokens" name={t("legendNewInput")} stackId="a" fill="#0ea5e9" />
+                    <Bar dataKey="cacheReadTokens" name={t("legendCacheRead")} stackId="a" fill="#10b981" />
+                    <Bar dataKey="outputTokens" name={t("legendOutput")} stackId="a" fill="#8b5cf6" radius={[4, 4, 0, 0]} />
+                  </>
+                )}
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -227,24 +273,31 @@ export function QoderOverviewTab({
             <div className="text-xs text-[var(--fg-muted)] py-6 text-center">{t("qoderEmptyRange")}</div>
           ) : (
             <div className="space-y-2.5">
-              {data.topProjects.map((item) => (
-                <div key={item.key} className="space-y-1">
-                  <div className="flex items-center justify-between text-xs gap-2">
-                    <span className="font-medium truncate" title={item.subtitle}>
-                      {item.label}
-                    </span>
-                    <span className="tabular-nums text-[var(--fg-muted)] shrink-0">
-                      {formatTokens(item.metrics.totalTokens)} · {(item.shareRatio * 100).toFixed(1)}%
-                    </span>
+              {data.topProjects.map((item) => {
+                const barRatio = item.hasTokenUsage ? item.shareRatio : item.callShareRatio;
+                return (
+                  <div key={item.key} className="space-y-1">
+                    <div className="flex items-center justify-between text-xs gap-2">
+                      <span className="font-medium truncate" title={item.subtitle}>
+                        {item.label}
+                      </span>
+                      <span className="tabular-nums text-[var(--fg-muted)] shrink-0">
+                        {item.hasTokenUsage
+                          ? `${formatTokens(item.metrics.totalTokens)} · `
+                          : ""}
+                        {item.credits > 0 ? `${formatCredits(item.credits)} cr · ` : ""}
+                        {t("qoderMetricCalls", { count: item.metrics.calls })}
+                      </span>
+                    </div>
+                    <div className="h-1.5 rounded-full bg-[var(--surface-muted)] overflow-hidden">
+                      <div
+                        className="h-full bg-zinc-900 dark:bg-zinc-100 rounded-full"
+                        style={{ width: `${Math.max(3, barRatio * 100)}%` }}
+                      />
+                    </div>
                   </div>
-                  <div className="h-1.5 rounded-full bg-[var(--surface-muted)] overflow-hidden">
-                    <div
-                      className="h-full bg-zinc-900 dark:bg-zinc-100 rounded-full"
-                      style={{ width: `${Math.max(2, item.shareRatio * 100)}%` }}
-                    />
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -258,24 +311,31 @@ export function QoderOverviewTab({
             <div className="text-xs text-[var(--fg-muted)] py-6 text-center">{t("qoderEmptyRange")}</div>
           ) : (
             <div className="space-y-2.5">
-              {data.topModels.map((item) => (
-                <div key={item.key} className="space-y-1">
-                  <div className="flex items-center justify-between text-xs gap-2">
-                    <span className="font-mono truncate" title={item.subtitle}>
-                      {item.label}
-                    </span>
-                    <span className="tabular-nums text-[var(--fg-muted)] shrink-0">
-                      {formatTokens(item.metrics.totalTokens)} · {(item.shareRatio * 100).toFixed(1)}%
-                    </span>
+              {data.topModels.map((item) => {
+                const barRatio = item.hasTokenUsage ? item.shareRatio : item.callShareRatio;
+                return (
+                  <div key={item.key} className="space-y-1">
+                    <div className="flex items-center justify-between text-xs gap-2">
+                      <span className="font-mono truncate" title={item.subtitle}>
+                        {item.label}
+                      </span>
+                      <span className="tabular-nums text-[var(--fg-muted)] shrink-0">
+                        {item.hasTokenUsage
+                          ? `${formatTokens(item.metrics.totalTokens)} · `
+                          : ""}
+                        {item.credits > 0 ? `${formatCredits(item.credits)} cr · ` : ""}
+                        {t("qoderMetricCalls", { count: item.metrics.calls })}
+                      </span>
+                    </div>
+                    <div className="h-1.5 rounded-full bg-[var(--surface-muted)] overflow-hidden">
+                      <div
+                        className="h-full bg-emerald-500 rounded-full"
+                        style={{ width: `${Math.max(3, barRatio * 100)}%` }}
+                      />
+                    </div>
                   </div>
-                  <div className="h-1.5 rounded-full bg-[var(--surface-muted)] overflow-hidden">
-                    <div
-                      className="h-full bg-emerald-500 rounded-full"
-                      style={{ width: `${Math.max(2, item.shareRatio * 100)}%` }}
-                    />
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
