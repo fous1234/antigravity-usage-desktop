@@ -248,7 +248,11 @@ export function QoderOverviewTab({
         ) : (
           <div className="h-64 w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={data.dailySeries} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+              <BarChart
+                key={trendMode}
+                data={data.dailySeries}
+                margin={{ top: 8, right: 8, left: 0, bottom: 0 }}
+              >
                 <CartesianGrid strokeDasharray="3 3" stroke="currentColor" opacity={0.1} />
                 <XAxis dataKey="bucket" tick={{ fontSize: 11 }} />
                 <YAxis
@@ -273,19 +277,28 @@ export function QoderOverviewTab({
                     String(name ?? ""),
                   ]}
                 />
-                {trendMode === "calls" ? (
+                {trendMode === "calls" && (
                   <Bar
                     dataKey="calls"
                     name={t("colCalls")}
                     fill="#6366f1"
                     radius={[4, 4, 0, 0]}
                   />
-                ) : (
-                  <>
-                    <Bar dataKey="inputTokens" name={t("legendNewInput")} stackId="a" fill="#0ea5e9" />
-                    <Bar dataKey="cacheReadTokens" name={t("legendCacheRead")} stackId="a" fill="#10b981" />
-                    <Bar dataKey="outputTokens" name={t("legendOutput")} stackId="a" fill="#8b5cf6" radius={[4, 4, 0, 0]} />
-                  </>
+                )}
+                {trendMode === "tokens" && (
+                  <Bar dataKey="inputTokens" name={t("legendNewInput")} stackId="a" fill="#0ea5e9" />
+                )}
+                {trendMode === "tokens" && (
+                  <Bar dataKey="cacheReadTokens" name={t("legendCacheRead")} stackId="a" fill="#10b981" />
+                )}
+                {trendMode === "tokens" && (
+                  <Bar
+                    dataKey="outputTokens"
+                    name={t("legendOutput")}
+                    stackId="a"
+                    fill="#8b5cf6"
+                    radius={[4, 4, 0, 0]}
+                  />
                 )}
               </BarChart>
             </ResponsiveContainer>
