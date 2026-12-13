@@ -6,6 +6,7 @@ import {
   formatUsd,
   ModelUsage,
 } from "../types";
+import { useI18n } from "../i18n";
 
 interface Props {
   models: ModelUsage[];
@@ -14,10 +15,12 @@ interface Props {
 }
 
 export function ModelsTab({ models, showEstimatedCost, onGoSettings }: Props) {
+  const { t } = useI18n();
+
   if (models.length === 0) {
     return (
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-10 text-center text-slate-500">
-        当前时间范围内暂无模型调用记录。
+        {t("modelsEmpty")}
       </div>
     );
   }
@@ -31,15 +34,13 @@ export function ModelsTab({ models, showEstimatedCost, onGoSettings }: Props) {
         <div className="rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/80 dark:bg-amber-950/30 px-4 py-3 flex items-center justify-between gap-3 text-xs text-amber-800 dark:text-amber-200">
           <div className="flex items-center gap-2">
             <AlertCircle className="w-4 h-4 shrink-0" />
-            <span>
-              部分模型未匹配到内置单价（估算费用按 $0 计算），可在设置页自行补充单价。
-            </span>
+            <span>{t("modelsUnmatchedTip")}</span>
           </div>
           <button
             onClick={onGoSettings}
             className="px-2.5 py-1 rounded-md bg-amber-600 text-white hover:bg-amber-700 transition cursor-pointer shrink-0"
           >
-            去配置单价
+            {t("modelsGoSettings")}
           </button>
         </div>
       )}
@@ -47,7 +48,7 @@ export function ModelsTab({ models, showEstimatedCost, onGoSettings }: Props) {
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
         <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800">
           <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-100">
-            按模型统计（共 {models.length} 个模型）
+            {t("modelsTitle", { count: models.length })}
           </h3>
         </div>
 
@@ -55,16 +56,16 @@ export function ModelsTab({ models, showEstimatedCost, onGoSettings }: Props) {
           <table className="w-full text-sm text-left">
             <thead className="text-xs text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800">
               <tr>
-                <th className="py-3 px-4 font-medium">模型标识</th>
-                <th className="py-3 px-3 font-medium text-right">调用次数</th>
-                <th className="py-3 px-3 font-medium text-right">总 Token</th>
-                <th className="py-3 px-3 font-medium text-right">占比</th>
-                <th className="py-3 px-3 font-medium text-right">新增输入</th>
-                <th className="py-3 px-3 font-medium text-right">缓存读取</th>
-                <th className="py-3 px-3 font-medium text-right">输出</th>
-                <th className="py-3 px-3 font-medium text-right">缓存命中率</th>
+                <th className="py-3 px-4 font-medium">{t("colModelId")}</th>
+                <th className="py-3 px-3 font-medium text-right">{t("colCalls")}</th>
+                <th className="py-3 px-3 font-medium text-right">{t("colTotalTokens")}</th>
+                <th className="py-3 px-3 font-medium text-right">{t("colShare")}</th>
+                <th className="py-3 px-3 font-medium text-right">{t("colNewInput")}</th>
+                <th className="py-3 px-3 font-medium text-right">{t("colCacheRead")}</th>
+                <th className="py-3 px-3 font-medium text-right">{t("colOutput")}</th>
+                <th className="py-3 px-3 font-medium text-right">{t("colCacheHitRate")}</th>
                 {showEstimatedCost && (
-                  <th className="py-3 px-4 font-medium text-right">估算费用</th>
+                  <th className="py-3 px-4 font-medium text-right">{t("colEstCost")}</th>
                 )}
               </tr>
             </thead>
@@ -117,7 +118,9 @@ export function ModelsTab({ models, showEstimatedCost, onGoSettings }: Props) {
                         {m.pricingMatched ? (
                           formatUsd(m.metrics.estimatedCostUsd)
                         ) : (
-                          <span className="text-xs text-slate-400">未配置</span>
+                          <span className="text-xs text-slate-400">
+                            {t("pricingNotConfigured")}
+                          </span>
                         )}
                       </td>
                     )}

@@ -17,6 +17,7 @@ import {
   Granularity,
   OverviewResponse,
 } from "../types";
+import { useI18n } from "../i18n";
 
 interface Props {
   data: OverviewResponse | null;
@@ -31,10 +32,12 @@ export function OverviewTab({
   onGranularityChange,
   showEstimatedCost,
 }: Props) {
+  const { t } = useI18n();
+
   if (!data) {
     return (
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-10 text-center text-slate-500">
-        暂无统计数据，请点击右上角刷新或前往设置检查数据目录。
+        {t("overviewEmpty")}
       </div>
     );
   }
@@ -46,41 +49,57 @@ export function OverviewTab({
       {/* 核心 KPI 卡片 */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <KpiCard
-          title="总 Token 消耗"
+          title={t("kpiTotalTokens")}
           value={formatTokens(summary.totalTokens)}
           exact={formatExact(summary.totalTokens)}
-          sub={`共 ${formatExact(summary.calls)} 次模型调用 · ${sessionCount} 个主会话`}
-          formula="总 Token = input_tokens + cache_read_tokens + output_tokens"
+          sub={t("kpiTotalTokensSub", {
+            calls: formatExact(summary.calls),
+            sessions: sessionCount,
+          })}
+          formula={t("kpiTotalTokensFormula")}
         />
         <KpiCard
-          title="总输入 / 缓存命中"
+          title={t("kpiCacheHit")}
           value={formatPercent(summary.cacheHitRate)}
-          exact={`总输入 ${formatExact(summary.totalInputTokens)}`}
-          sub={`缓存读取 ${formatTokens(summary.cacheReadTokens)} · 新增输入 ${formatTokens(summary.inputTokens)}`}
-          formula="缓存命中率 = cache_read_tokens / (input_tokens + cache_read_tokens)"
+          exact={t("kpiCacheHitExact", {
+            total: formatExact(summary.totalInputTokens),
+          })}
+          sub={t("kpiCacheHitSub", {
+            cache: formatTokens(summary.cacheReadTokens),
+            input: formatTokens(summary.inputTokens),
+          })}
+          formula={t("kpiCacheHitFormula")}
         />
         <KpiCard
-          title="输出 Token"
+          title={t("kpiOutput")}
           value={formatTokens(summary.outputTokens)}
           exact={formatExact(summary.outputTokens)}
-          sub={`工具调用 ${formatExact(summary.toolCalls)} 次 · 活跃 ${activeDays} 天`}
-          formula="output_tokens（含模型思考与最终回复输出）"
+          sub={t("kpiOutputSub", {
+            tools: formatExact(summary.toolCalls),
+            days: activeDays,
+          })}
+          formula={t("kpiOutputFormula")}
         />
         {showEstimatedCost ? (
           <KpiCard
-            title="参考估算费用"
+            title={t("kpiEstCost")}
             value={formatUsd(summary.estimatedCostUsd)}
-            exact="基于内置/自定义静态单价折算"
-            sub="仅作成本感知参考，非官方账单"
-            formula="按各模型 input / cache_read / output 百万 Token 单价离线估算"
+            exact={t("kpiEstCostExact")}
+            sub={t("kpiEstCostSub")}
+            formula={t("kpiEstCostFormula")}
           />
         ) : (
           <KpiCard
-            title="活跃主会话"
+            title={t("kpiActiveSessions")}
             value={formatExact(sessionCount)}
-            exact={`活跃天数 ${activeDays} 天`}
-            sub={`平均每会话 ${sessionCount > 0 ? formatTokens(Math.round(summary.totalTokens / sessionCount)) : 0} Token`}
-            formula="子智能体与侧边追问均自动归入所属根主会话计数"
+            exact={t("kpiActiveDaysExact", { days: activeDays })}
+            sub={t("kpiAvgPerSession", {
+              avg:
+                sessionCount > 0
+                  ? formatTokens(Math.round(summary.totalTokens / sessionCount))
+                  : 0,
+            })}
+            formula={t("kpiActiveSessionsFormula")}
           />
         )}
       </div>
@@ -89,20 +108,20 @@ export function OverviewTab({
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
           <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-100">
-            Token 结构分布
+            {t("tokenStructure")}
           </h3>
           <div className="flex flex-wrap items-center gap-4 text-xs text-slate-500 dark:text-slate-400">
             <span className="flex items-center gap-1.5">
               <span className="h-2.5 w-2.5 rounded-full bg-indigo-500" />
-              缓存读取 {formatTokens(summary.cacheReadTokens)}
+              {t("legendCacheRead")} {formatTokens(summary.cacheReadTokens)}
             </span>
             <span className="flex items-center gap-1.5">
               <span className="h-2.5 w-2.5 rounded-full bg-sky-500" />
-              新增输入 {formatTokens(summary.inputTokens)}
+              {t("legendNewInput")} {formatTokens(summary.inputTokens)}
             </span>
             <span className="flex items-center gap-1.5">
               <span className="h-2.5 w-2.5 rounded-full bg-emerald-500" />
-              输出 {formatTokens(summary.outputTokens)}
+              {t("legendOutput")} {formatTokens(summary.outputTokens)}
             </span>
           </div>
         </div>
@@ -137,18 +156,18 @@ export function OverviewTab({
         <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
           <div>
             <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-100">
-              Token 消耗趋势（按本机时区切分）
+              {t("trendTitle")}
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              堆叠展示缓存读取、新增输入与输出 Token 变化
+              {t("trendSubtitle")}
             </p>
           </div>
           <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 bg-slate-50 dark:bg-slate-800/60">
             {(
               [
-                ["day", "按日"],
-                ["week", "按周"],
-                ["month", "按月"],
+                ["day", t("granDay")],
+                ["week", t("granWeek")],
+                ["month", t("granMonth")],
               ] as [Granularity, string][]
             ).map(([g, label]) => (
               <button
@@ -168,7 +187,7 @@ export function OverviewTab({
 
         {trend.length === 0 ? (
           <div className="h-72 flex items-center justify-center text-sm text-slate-400">
-            当前时间范围内无调用记录
+            {t("trendEmpty")}
           </div>
         ) : (
           <div className="h-80 w-full">
@@ -204,19 +223,19 @@ export function OverviewTab({
                 <Legend wrapperStyle={{ fontSize: "12px" }} />
                 <Bar
                   dataKey="cacheReadTokens"
-                  name="缓存读取"
+                  name={t("legendCacheRead")}
                   stackId="a"
                   fill="#6366f1"
                 />
                 <Bar
                   dataKey="inputTokens"
-                  name="新增输入"
+                  name={t("legendNewInput")}
                   stackId="a"
                   fill="#0ea5e9"
                 />
                 <Bar
                   dataKey="outputTokens"
-                  name="输出"
+                  name={t("legendOutput")}
                   stackId="a"
                   fill="#10b981"
                   radius={[4, 4, 0, 0]}

@@ -6,6 +6,7 @@ import {
   formatUsd,
   ProjectUsage,
 } from "../types";
+import { useI18n } from "../i18n";
 
 interface Props {
   projects: ProjectUsage[];
@@ -13,10 +14,12 @@ interface Props {
 }
 
 export function ProjectsTab({ projects, showEstimatedCost }: Props) {
+  const { t } = useI18n();
+
   if (projects.length === 0) {
     return (
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-10 text-center text-slate-500">
-        当前时间范围内暂无项目消耗记录。
+        {t("projectsEmpty")}
       </div>
     );
   }
@@ -28,10 +31,10 @@ export function ProjectsTab({ projects, showEstimatedCost }: Props) {
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
         <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
           <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-100">
-            按工作区 / 项目消耗排行（共 {projects.length} 个项目）
+            {t("projectsTitle", { count: projects.length })}
           </h3>
           <span className="text-xs text-slate-500 dark:text-slate-400">
-            子智能体与侧边追问已自动归入所属项目
+            {t("projectsHint")}
           </span>
         </div>
 
@@ -39,17 +42,17 @@ export function ProjectsTab({ projects, showEstimatedCost }: Props) {
           <table className="w-full text-sm text-left">
             <thead className="text-xs text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800">
               <tr>
-                <th className="py-3 px-4 font-medium">项目 / 工作区</th>
-                <th className="py-3 px-3 font-medium text-right">主会话</th>
-                <th className="py-3 px-3 font-medium text-right">调用次数</th>
-                <th className="py-3 px-3 font-medium text-right">总 Token</th>
-                <th className="py-3 px-3 font-medium text-right">占比</th>
-                <th className="py-3 px-3 font-medium text-right">新增输入</th>
-                <th className="py-3 px-3 font-medium text-right">缓存读取</th>
-                <th className="py-3 px-3 font-medium text-right">输出</th>
-                <th className="py-3 px-3 font-medium text-right">缓存命中率</th>
+                <th className="py-3 px-4 font-medium">{t("colProject")}</th>
+                <th className="py-3 px-3 font-medium text-right">{t("colRootSessions")}</th>
+                <th className="py-3 px-3 font-medium text-right">{t("colCalls")}</th>
+                <th className="py-3 px-3 font-medium text-right">{t("colTotalTokens")}</th>
+                <th className="py-3 px-3 font-medium text-right">{t("colShare")}</th>
+                <th className="py-3 px-3 font-medium text-right">{t("colNewInput")}</th>
+                <th className="py-3 px-3 font-medium text-right">{t("colCacheRead")}</th>
+                <th className="py-3 px-3 font-medium text-right">{t("colOutput")}</th>
+                <th className="py-3 px-3 font-medium text-right">{t("colCacheHitRate")}</th>
                 {showEstimatedCost && (
-                  <th className="py-3 px-4 font-medium text-right">估算费用</th>
+                  <th className="py-3 px-4 font-medium text-right">{t("colEstCost")}</th>
                 )}
               </tr>
             </thead>

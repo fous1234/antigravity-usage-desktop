@@ -61,7 +61,7 @@ fn maybe_notify_budget(app: &AppHandle) {
     let Ok(status) = evaluate_budget_now(&state.service, &cfg) else {
         return;
     };
-    let alerts = check_and_record_budget_alerts(&state.app_data_dir, &status, "zh-CN");
+    let alerts = check_and_record_budget_alerts(&state.app_data_dir, &status, &cfg.language);
     for alert in alerts {
         let _ = app
             .notification()
@@ -127,12 +127,25 @@ fn reload_watcher(app: &AppHandle) {
     }
 }
 
+/// 按当前语言构建系统托盘右键菜单
+fn build_tray_menu<R: tauri::Runtime, M: Manager<R>>(
+    manager: &M,
+    lang: &str,
+) -> tauri::Result<Menu<R>> {
+    let is_en = lang.starts_with("en");
+    let show_text = if is_en { "Open Window" } else { "打开主界面" };
+    let refresh_text = if is_en { "Refresh Now" } else { "立即刷新" };
+    let quit_text = if is_en { "Quit" } else { "退出应用" };
+
+    let show_item = MenuItem::with_id(manager, "show", show_text, true, None::<&str>)?;
+    let refresh_item = MenuItem::with_id(manager, "refresh", refresh_text, true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(manager, "quit", quit_text, true, None::<&str>)?;
+    Menu::with_items(manager, &[&show_item, &refresh_item, &quit_item])
+}
+
 /// 初始化系统托盘图标与右键菜单
-fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
-    let show_item = MenuItem::with_id(app, "show", "打开主界面", true, None::<&str>)?;
-    let refresh_item = MenuItem::with_id(app, "refresh", "立即刷新", true, None::<&str>)?;
-    let quit_item = MenuItem::with_id(app, "quit", "退出应用", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show_item, &refresh_item, &quit_item])?;
+fn setup_tray(app: &tauri::App, lang: &str) -> tauri::Result<()> {
+    let menu = build_tray_menu(app, lang)?;
 
     let mut builder = TrayIconBuilder::with_id("main-tray")
         .menu(&menu)
@@ -340,18 +353,26 @@ fn save_settings(
         new_settings.model_pricing = default_model_pricing();
     }
     persist_settings(&state.app_data_dir, &new_settings)?;
-    let watcher_needs_reload = {
+    let (watcher_needs_reload, lang_changed) = {
         let mut guard = state
             .settings
             .lock()
             .map_err(|_| "更新设置锁失败".to_string())?;
-        let changed = guard.custom_data_dir != new_settings.custom_data_dir
+        let watcher_changed = guard.custom_data_dir != new_settings.custom_data_dir
             || guard.auto_watch_enabled != new_settings.auto_watch_enabled;
+        let lang_changed = guard.language != new_settings.language;
         *guard = new_settings.clone();
-        changed
+        (watcher_changed, lang_changed)
     };
     if watcher_needs_reload {
         reload_watcher(&app);
+    }
+    if lang_changed {
+        if let Some(tray) = app.tray_by_id("main-tray") {
+            if let Ok(menu) = build_tray_menu(&app, &new_settings.language) {
+                let _ = tray.set_menu(Some(menu));
+            }
+        }
     }
     Ok(build_settings_response(new_settings))
 }
@@ -373,6 +394,7 @@ pub fn run() {
                 .unwrap_or_else(|_| PathBuf::from("."));
             let cache_db_path = app_data_dir.join("usage_cache.db");
             let initial_settings = load_settings(&app_data_dir);
+            let initial_lang = initial_settings.language.clone();
 
             app.manage(AppState {
                 app_data_dir,
@@ -383,7 +405,7 @@ pub fn run() {
                 is_quitting: AtomicBool::new(false),
             });
 
-            setup_tray(app)?;
+            setup_tray(app, &initial_lang)?;
             reload_watcher(app.handle());
             Ok(())
         })

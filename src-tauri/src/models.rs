@@ -22,6 +22,10 @@ fn default_budget_metric() -> String {
     "none".to_string()
 }
 
+fn default_language() -> String {
+    "zh-CN".to_string()
+}
+
 /// 本地预算软上限提醒配置
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -63,6 +67,9 @@ pub struct AppSettings {
     pub custom_data_dir: Option<String>,
     /// 界面主题："system" | "light" | "dark"
     pub theme: String,
+    /// 界面语言："zh-CN" | "en-US"
+    #[serde(default = "default_language")]
+    pub language: String,
     /// 是否在看板中显示参考费用估算
     pub show_estimated_cost: bool,
     /// 关闭主窗口时是否最小化到系统托盘（默认开启）
