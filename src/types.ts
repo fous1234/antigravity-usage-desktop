@@ -7,12 +7,50 @@ export interface ModelPricing {
   outputPerMillion: number;
 }
 
+export type BudgetMetric = "none" | "tokens" | "cost";
+
+export interface BudgetSettings {
+  dailyMetric: BudgetMetric;
+  dailyLimit: number;
+  monthlyMetric: BudgetMetric;
+  monthlyLimit: number;
+  enableSystemNotification: boolean;
+}
+
+export interface BudgetPeriodStatus {
+  enabled: boolean;
+  metric: BudgetMetric;
+  limit: number;
+  used: number;
+  ratio: number;
+  level: "normal" | "warning" | "exceeded";
+  periodKey: string;
+}
+
+export interface BudgetStatusResponse {
+  daily: BudgetPeriodStatus;
+  monthly: BudgetPeriodStatus;
+}
+
+export type ExportFormat =
+  | "csv-sessions"
+  | "csv-projects"
+  | "csv-models"
+  | "markdown";
+
+export interface ExportResult {
+  path: string;
+  format: string;
+  rows: number;
+}
+
 export interface AppSettings {
   customDataDir: string | null;
   theme: "system" | "light" | "dark" | string;
   showEstimatedCost: boolean;
   closeToTray: boolean;
   autoWatchEnabled: boolean;
+  budget: BudgetSettings;
   modelPricing: ModelPricing[];
 }
 
@@ -138,6 +176,21 @@ export const api = {
   saveSettings: (newSettings: AppSettings) =>
     invoke<SettingsResponse>("save_settings", { newSettings }),
   resetDefaultPricing: () => invoke<ModelPricing[]>("reset_default_pricing"),
+  getBudgetStatus: () => invoke<BudgetStatusResponse>("get_budget_status"),
+  exportReport: (
+    startDate: string | null,
+    endDate: string | null,
+    format: ExportFormat,
+    outputPath: string,
+    lang = "zh-CN",
+  ) =>
+    invoke<ExportResult>("export_report", {
+      startDate,
+      endDate,
+      format,
+      outputPath,
+      lang,
+    }),
 };
 
 /** 格式化 Token 数量（大数自动缩写为 K / M / B） */

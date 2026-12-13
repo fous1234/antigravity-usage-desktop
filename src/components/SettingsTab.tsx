@@ -249,6 +249,131 @@ export function SettingsTab({ settingsRes, onSaved, onForceRebuild }: Props) {
         </div>
       </div>
 
+      {/* 本地预算软上限提醒 */}
+      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+        <div>
+          <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+            本地预算软上限提醒
+          </h3>
+          <p className="text-xs text-slate-500 mt-0.5">
+            达到上限 80% 触发黄色预警，达到 100% 触发红色超限；同周期每个级别最多弹窗一次
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="space-y-2 rounded-lg border border-slate-100 dark:border-slate-800 p-3.5">
+            <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
+              每日上限（按本机时区自然日）
+            </div>
+            <div className="flex items-center gap-2">
+              <select
+                value={draft.budget.dailyMetric}
+                onChange={(e) =>
+                  setDraft({
+                    ...draft,
+                    budget: {
+                      ...draft.budget,
+                      dailyMetric: e.target.value as "none" | "tokens" | "cost",
+                    },
+                  })
+                }
+                className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+              >
+                <option value="none">关闭</option>
+                <option value="tokens">总 Token 数</option>
+                <option value="cost">参考费用 (USD)</option>
+              </select>
+              <input
+                type="number"
+                min={0}
+                step={draft.budget.dailyMetric === "cost" ? "1" : "100000"}
+                disabled={draft.budget.dailyMetric === "none"}
+                value={draft.budget.dailyLimit}
+                onChange={(e) =>
+                  setDraft({
+                    ...draft,
+                    budget: {
+                      ...draft.budget,
+                      dailyLimit: parseFloat(e.target.value) || 0,
+                    },
+                  })
+                }
+                placeholder="输入上限值"
+                className="flex-1 px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 disabled:opacity-50 tabular-nums"
+              />
+            </div>
+          </div>
+
+          <div className="space-y-2 rounded-lg border border-slate-100 dark:border-slate-800 p-3.5">
+            <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
+              每月上限（按本机时区自然月）
+            </div>
+            <div className="flex items-center gap-2">
+              <select
+                value={draft.budget.monthlyMetric}
+                onChange={(e) =>
+                  setDraft({
+                    ...draft,
+                    budget: {
+                      ...draft.budget,
+                      monthlyMetric: e.target.value as "none" | "tokens" | "cost",
+                    },
+                  })
+                }
+                className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+              >
+                <option value="none">关闭</option>
+                <option value="tokens">总 Token 数</option>
+                <option value="cost">参考费用 (USD)</option>
+              </select>
+              <input
+                type="number"
+                min={0}
+                step={draft.budget.monthlyMetric === "cost" ? "5" : "1000000"}
+                disabled={draft.budget.monthlyMetric === "none"}
+                value={draft.budget.monthlyLimit}
+                onChange={(e) =>
+                  setDraft({
+                    ...draft,
+                    budget: {
+                      ...draft.budget,
+                      monthlyLimit: parseFloat(e.target.value) || 0,
+                    },
+                  })
+                }
+                placeholder="输入上限值"
+                className="flex-1 px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 disabled:opacity-50 tabular-nums"
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between gap-4 pt-2 border-t border-slate-100 dark:border-slate-800">
+          <div>
+            <div className="text-sm text-slate-800 dark:text-slate-200">
+              开启系统原生桌面通知
+            </div>
+            <div className="text-xs text-slate-500">
+              最小化在托盘时，达到 80% 或 100% 预算上限自动推送桌面提醒
+            </div>
+          </div>
+          <input
+            type="checkbox"
+            checked={draft.budget.enableSystemNotification}
+            onChange={(e) =>
+              setDraft({
+                ...draft,
+                budget: {
+                  ...draft.budget,
+                  enableSystemNotification: e.target.checked,
+                },
+              })
+            }
+            className="w-4 h-4 accent-indigo-600 cursor-pointer"
+          />
+        </div>
+      </div>
+
       {/* 静态模型单价表 */}
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
