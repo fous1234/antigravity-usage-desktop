@@ -30,6 +30,7 @@ interface Props {
   settingsRes: SettingsResponse | null;
   quotaCalibration: QuotaCalibrationSuggestion | null;
   onLanguagePreview: (lang: AppLanguage) => void;
+  onThemePreview: (theme: string) => void;
   onSaved: (res: SettingsResponse, resyncNeeded: boolean) => void;
   onForceRebuild: () => void;
   appVersion: string;
@@ -45,6 +46,7 @@ export function SettingsTab({
   settingsRes,
   quotaCalibration,
   onLanguagePreview,
+  onThemePreview,
   onSaved,
   onForceRebuild,
   appVersion,
@@ -287,7 +289,10 @@ export function SettingsTab({
             ).map(([val, label]) => (
               <button
                 key={val}
-                onClick={() => setDraft({ ...draft, theme: val })}
+                onClick={() => {
+                  setDraft({ ...draft, theme: val });
+                  onThemePreview(val);
+                }}
                 className={`px-3 py-1 text-xs rounded-md transition cursor-pointer ${
                   draft.theme === val
                     ? "bg-white dark:bg-slate-700 text-slate-900 dark:text-white font-medium shadow-xs"

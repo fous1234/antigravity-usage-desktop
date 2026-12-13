@@ -178,17 +178,26 @@ export function ModelsTab({ models, showEstimatedCost, onGoSettings }: Props) {
                     ))}
                   </Pie>
                   <Tooltip
-                    formatter={(value: unknown, name: unknown) => [
-                      formatExact(Number(value ?? 0)),
-                      String(name ?? ""),
-                    ]}
+                    formatter={(value: unknown, name: unknown) => {
+                      const num = Number(value ?? 0);
+                      const pct =
+                        grandTotal > 0 ? formatPercent(num / grandTotal) : "0%";
+                      return [
+                        `${formatExact(num)} (${pct})`,
+                        String(name ?? ""),
+                      ];
+                    }}
                     contentStyle={{
                       borderRadius: 12,
                       border: "1px solid #27272a",
                       backgroundColor: "#111114",
                       color: "#fafafa",
                       fontSize: 12,
+                      padding: "8px 12px",
+                      boxShadow: "0 8px 24px rgba(0,0,0,0.35)",
                     }}
+                    itemStyle={{ color: "#fafafa", fontWeight: 500 }}
+                    labelStyle={{ color: "#a1a1aa", marginBottom: 4 }}
                   />
                 </PieChart>
               </ResponsiveContainer>

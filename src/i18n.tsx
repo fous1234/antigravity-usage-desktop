@@ -345,6 +345,8 @@ const zhCN = {
   sessionsTokenTotalLabel: "Token 总数",
   sessionsCostLabel: "成本",
   sessionsQuotaHoverTip: "基于本地 5 小时/自然周参考基准估算（非官方实时配额）",
+  themeSwitchToDark: "切换深色模式",
+  themeSwitchToLight: "切换浅色模式",
 } as const;
 
 export type I18nKey = keyof typeof zhCN;
@@ -685,6 +687,8 @@ const enUS: Record<I18nKey, string> = {
   sessionsTokenTotalLabel: "Total Tokens",
   sessionsCostLabel: "Cost",
   sessionsQuotaHoverTip: "Estimated from local 5h / weekly reference baseline (not official real-time quota)",
+  themeSwitchToDark: "Switch to Dark Mode",
+  themeSwitchToLight: "Switch to Light Mode",
 };
 
 interface I18nContextValue {

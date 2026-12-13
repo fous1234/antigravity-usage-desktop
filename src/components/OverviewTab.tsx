@@ -528,6 +528,8 @@ export function OverviewTab({
                       color: "#fafafa",
                       fontSize: 12,
                     }}
+                    itemStyle={{ color: "#fafafa" }}
+                    labelStyle={{ color: "#a1a1aa", marginBottom: 4 }}
                   />
                   <Legend wrapperStyle={{ fontSize: 12 }} />
                   <Bar
@@ -596,6 +598,8 @@ export function OverviewTab({
                       color: "#fafafa",
                       fontSize: 12,
                     }}
+                    itemStyle={{ color: "#fafafa" }}
+                    labelStyle={{ color: "#a1a1aa", marginBottom: 4 }}
                   />
                   <Legend wrapperStyle={{ fontSize: 12 }} />
                   <Area
