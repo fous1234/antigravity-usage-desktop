@@ -9,6 +9,7 @@ import {
   RotateCcw,
   Save,
   ShieldCheck,
+  Sparkles,
   Trash2,
   XCircle,
 } from "lucide-react";
@@ -16,13 +17,18 @@ import {
   api,
   AppLanguage,
   AppSettings,
+  formatTokens,
+  formatUsd,
   ModelPricing,
+  QuotaCalibrationSuggestion,
+  QuotaMetric,
   SettingsResponse,
 } from "../types";
 import { normalizeLanguage, useI18n } from "../i18n";
 
 interface Props {
   settingsRes: SettingsResponse | null;
+  quotaCalibration: QuotaCalibrationSuggestion | null;
   onLanguagePreview: (lang: AppLanguage) => void;
   onSaved: (res: SettingsResponse, resyncNeeded: boolean) => void;
   onForceRebuild: () => void;
@@ -37,6 +43,7 @@ interface Props {
 
 export function SettingsTab({
   settingsRes,
+  quotaCalibration,
   onLanguagePreview,
   onSaved,
   onForceRebuild,
@@ -95,6 +102,38 @@ export function SettingsTab({
     const defaults = await api.resetDefaultPricing();
     setDraft({ ...draft, modelPricing: defaults });
     setTip(t("tipPricingReset"));
+  };
+
+  const handleAutoCalibrateQuota = () => {
+    if (!quotaCalibration) {
+      setTip(t("quotaCalibrateEmptyTip"));
+      return;
+    }
+    const isTokens = draft.quota.metric === "tokens";
+    const w5hVal = isTokens
+      ? quotaCalibration.peakWindow5hTokens
+      : Number(quotaCalibration.peakWindow5hCostUsd.toFixed(2));
+    const weekVal = isTokens
+      ? quotaCalibration.peakWeeklyTokens
+      : Number(quotaCalibration.peakWeeklyCostUsd.toFixed(2));
+    if (w5hVal <= 0 && weekVal <= 0) {
+      setTip(t("quotaCalibrateEmptyTip"));
+      return;
+    }
+    setDraft({
+      ...draft,
+      quota: {
+        ...draft.quota,
+        window5hLimit: w5hVal,
+        weeklyLimit: weekVal,
+      },
+    });
+    setTip(
+      t("quotaCalibratedTip", {
+        w5h: isTokens ? formatTokens(w5hVal) : formatUsd(w5hVal),
+        week: isTokens ? formatTokens(weekVal) : formatUsd(weekVal),
+      }),
+    );
   };
 
   const updateRow = (
@@ -488,6 +527,129 @@ export function SettingsTab({
             className="w-4 h-4 accent-indigo-600 cursor-pointer"
           />
         </div>
+      </div>
+
+      {/* 5 小时与自然周参考额度配置 */}
+      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+              {t("quotaSettingsTitle")}
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
+              {t("quotaSettingsDesc")}
+            </p>
+          </div>
+          <button
+            onClick={handleAutoCalibrateQuota}
+            className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            {t("quotaCalibrateBtn")}
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
+            {t("quotaMetricLabel")}
+          </div>
+          <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 bg-slate-50 dark:bg-slate-800/60">
+            {(
+              [
+                ["cost", t("quotaMetricCost")],
+                ["tokens", t("quotaMetricTokens")],
+              ] as [QuotaMetric, string][]
+            ).map(([val, label]) => (
+              <button
+                key={val}
+                onClick={() =>
+                  setDraft({
+                    ...draft,
+                    quota: { ...draft.quota, metric: val },
+                  })
+                }
+                className={`px-3 py-1 text-xs rounded-md transition cursor-pointer ${
+                  draft.quota.metric === val
+                    ? "bg-white dark:bg-slate-700 text-slate-900 dark:text-white font-medium shadow-xs"
+                    : "text-slate-500 dark:text-slate-400"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="space-y-1.5 rounded-lg border border-slate-100 dark:border-slate-800 p-3.5">
+            <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
+              {t("quotaWindow5hLimitLabel")}
+              <span className="ml-1.5 text-[11px] text-slate-400">
+                ({draft.quota.metric === "cost" ? "USD" : "Tokens"})
+              </span>
+            </div>
+            <input
+              type="number"
+              min={0}
+              step={draft.quota.metric === "cost" ? "1" : "1000000"}
+              value={draft.quota.window5hLimit}
+              onChange={(e) =>
+                setDraft({
+                  ...draft,
+                  quota: {
+                    ...draft.quota,
+                    window5hLimit: parseFloat(e.target.value) || 0,
+                  },
+                })
+              }
+              placeholder={t("quotaLimitPlaceholder")}
+              className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 tabular-nums"
+            />
+          </div>
+
+          <div className="space-y-1.5 rounded-lg border border-slate-100 dark:border-slate-800 p-3.5">
+            <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
+              {t("quotaWeeklyLimitLabel")}
+              <span className="ml-1.5 text-[11px] text-slate-400">
+                ({draft.quota.metric === "cost" ? "USD" : "Tokens"})
+              </span>
+            </div>
+            <input
+              type="number"
+              min={0}
+              step={draft.quota.metric === "cost" ? "5" : "5000000"}
+              value={draft.quota.weeklyLimit}
+              onChange={(e) =>
+                setDraft({
+                  ...draft,
+                  quota: {
+                    ...draft.quota,
+                    weeklyLimit: parseFloat(e.target.value) || 0,
+                  },
+                })
+              }
+              placeholder={t("quotaLimitPlaceholder")}
+              className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 tabular-nums"
+            />
+          </div>
+        </div>
+
+        {quotaCalibration &&
+          (quotaCalibration.peakWindow5hCostUsd > 0 ||
+            quotaCalibration.peakWindow5hTokens > 0) && (
+            <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+              {t("quotaPeakHint", {
+                w5h:
+                  draft.quota.metric === "cost"
+                    ? formatUsd(quotaCalibration.peakWindow5hCostUsd)
+                    : formatTokens(quotaCalibration.peakWindow5hTokens),
+                week:
+                  draft.quota.metric === "cost"
+                    ? formatUsd(quotaCalibration.peakWeeklyCostUsd)
+                    : formatTokens(quotaCalibration.peakWeeklyTokens),
+              })}
+            </div>
+          )}
       </div>
 
       {/* 静态模型单价表 */}

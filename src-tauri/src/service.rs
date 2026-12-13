@@ -1,7 +1,9 @@
-use crate::models::{
-    BillingPeriodRow, BillingSummaryResponse, ModelPricing, ModelUsage, OverviewResponse,
-    ProjectDetailResponse, ProjectUsage, SessionChildRow, SessionDetailResponse, SessionRow,
-    SessionTurnDetail, SyncSummary, TrendPoint, UsageMetrics,
+﻿use crate::models::{
+    BillingPeriodRow, BillingSummaryResponse, CurrentQuotaWindow, DailyQuotaRow, ModelPricing,
+    ModelUsage, OverviewResponse, ProjectDetailResponse, ProjectUsage, QuotaCalibrationSuggestion,
+    QuotaSettings, QuotaSummaryResponse, QuotaWindowItem, SessionChildRow, SessionDetailResponse,
+    SessionRow, SessionTurnDetail, SyncSummary, TodayQuotaStatus, TrendPoint, UsageMetrics,
+    WeeklyQuotaStatus,
 };
 use crate::settings::estimate_cost_usd;
 use chrono::{DateTime, Datelike, FixedOffset, Local, NaiveDate, TimeZone, Utc};
@@ -15,6 +17,8 @@ use std::time::{Instant, UNIX_EPOCH};
 use url::Url;
 
 const UNASSIGNED_PROJECT_NAME: &str = "未归类工作区";
+/// 单个活动触发式额度窗口时长（5 小时，单位毫秒）
+const WINDOW_5H_MS: i64 = 5 * 60 * 60 * 1000;
 
 /// 核心数据同步与查询服务（也是最高层集成测试接缝）
 pub struct UsageService {
@@ -102,6 +106,7 @@ impl UsageService {
             );
 
             CREATE INDEX IF NOT EXISTS idx_usage_events_date ON usage_events(local_date);
+            CREATE INDEX IF NOT EXISTS idx_usage_events_created_at ON usage_events(created_at_ms);
             CREATE INDEX IF NOT EXISTS idx_usage_events_model ON usage_events(model);
             CREATE INDEX IF NOT EXISTS idx_usage_events_conv ON usage_events(conversation_id);
 
@@ -139,6 +144,18 @@ impl UsageService {
                 local_dt.format("%Y-%m-%d").to_string(),
                 local_dt.format("%Y-%m").to_string(),
             )
+        }
+    }
+
+    /// 将毫秒时间戳转换为本地时区（或测试注入时区）的 NaiveDate
+    fn to_local_date(&self, ms: i64) -> Option<NaiveDate> {
+        let dt_utc = DateTime::from_timestamp_millis(ms)?;
+        if let Some(offset_secs) = self.tz_offset_secs {
+            let offset = FixedOffset::east_opt(offset_secs)
+                .unwrap_or_else(|| FixedOffset::east_opt(0).unwrap());
+            Some(offset.from_utc_datetime(&dt_utc.naive_utc()).date_naive())
+        } else {
+            Some(dt_utc.with_timezone(&Local).date_naive())
         }
     }
 
@@ -728,6 +745,382 @@ impl UsageService {
             .collect();
         list.sort_by(|a, b| b.metrics.total_tokens.cmp(&a.metrics.total_tokens));
         Ok(list)
+    }
+
+    /// 查询 5 小时窗口与自然周参考额度汇总（使用当前本机时间戳）
+    pub fn get_quota_summary(
+        &self,
+        start_date: Option<&str>,
+        end_date: Option<&str>,
+        quota: &QuotaSettings,
+        pricing: &[ModelPricing],
+    ) -> Result<QuotaSummaryResponse, String> {
+        self.get_quota_summary_at(
+            start_date,
+            end_date,
+            quota,
+            pricing,
+            Utc::now().timestamp_millis(),
+        )
+    }
+
+    /// 基于指定参考时间戳聚合 5 小时活动触发式窗口与自然周参考额度（最高层确定性测试接缝）
+    pub fn get_quota_summary_at(
+        &self,
+        start_date: Option<&str>,
+        end_date: Option<&str>,
+        quota: &QuotaSettings,
+        pricing: &[ModelPricing],
+        now_ms: i64,
+    ) -> Result<QuotaSummaryResponse, String> {
+        let conn = self.open_cache_db()?;
+        let metric = if quota.metric == "tokens" {
+            "tokens"
+        } else {
+            "cost"
+        };
+        let window_5h_limit = if quota.window_5h_limit.is_finite() && quota.window_5h_limit > 0.0 {
+            quota.window_5h_limit
+        } else {
+            0.0
+        };
+        let weekly_limit = if quota.weekly_limit.is_finite() && quota.weekly_limit > 0.0 {
+            quota.weekly_limit
+        } else {
+            0.0
+        };
+        let window_5h_configured = window_5h_limit > 0.0;
+        let weekly_configured = weekly_limit > 0.0;
+
+        let pick_value = |tokens: u64, cost: f64| -> f64 {
+            if metric == "tokens" {
+                tokens as f64
+            } else {
+                cost
+            }
+        };
+        let calc_ratio = |used: f64, limit: f64| -> Option<f64> {
+            if limit > 0.0 {
+                Some(used / limit)
+            } else {
+                None
+            }
+        };
+
+        let today_naive = self
+            .to_local_date(now_ms)
+            .unwrap_or_else(|| Local::now().date_naive());
+        let today_str = today_naive.format("%Y-%m-%d").to_string();
+        let week_monday = today_naive
+            - chrono::Duration::days(today_naive.weekday().num_days_from_monday() as i64);
+        let week_sunday = week_monday + chrono::Duration::days(6);
+        let current_week_key = format!(
+            "{}-W{:02}",
+            today_naive.iso_week().year(),
+            today_naive.iso_week().week()
+        );
+
+        let mut stmt = conn
+            .prepare(
+                "SELECT created_at_ms, local_date, model,
+                        input_tokens, cache_read_tokens, output_tokens
+                 FROM usage_events
+                 WHERE created_at_ms > 0
+                 ORDER BY created_at_ms ASC",
+            )
+            .map_err(|e| format!("查询额度事件失败: {e}"))?;
+
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, i64>(3)? as u64,
+                    r.get::<_, i64>(4)? as u64,
+                    r.get::<_, i64>(5)? as u64,
+                ))
+            })
+            .map_err(|e| format!("读取额度事件失败: {e}"))?;
+
+        struct WindowAcc {
+            start_ms: i64,
+            end_ms: i64,
+            calls: u64,
+            total_tokens: u64,
+            estimated_cost_usd: f64,
+            touched_dates: HashSet<String>,
+            matches_filter: bool,
+        }
+
+        #[derive(Default)]
+        struct DayAcc {
+            calls: u64,
+            total_tokens: u64,
+            estimated_cost_usd: f64,
+            window_count: u64,
+        }
+
+        #[derive(Default)]
+        struct WeekAcc {
+            calls: u64,
+            total_tokens: u64,
+            estimated_cost_usd: f64,
+        }
+
+        let mut windows: Vec<WindowAcc> = Vec::new();
+        let mut daily_map: BTreeMap<String, DayAcc> = BTreeMap::new();
+        let mut weekly_map: BTreeMap<String, WeekAcc> = BTreeMap::new();
+
+        for row in rows.flatten() {
+            let (ts_ms, local_date, model, inp, cache, out) = row;
+            let total_tokens = inp + cache + out;
+            let (cost, _) = estimate_cost_usd(&model, inp, cache, out, pricing);
+
+            let in_filter = start_date.map_or(true, |s| local_date.as_str() >= s)
+                && end_date.map_or(true, |e| local_date.as_str() <= e);
+
+            // 1. 活动触发式 5 小时窗口切分
+            let need_new_window = match windows.last() {
+                None => true,
+                Some(last) => ts_ms >= last.end_ms,
+            };
+            if need_new_window {
+                windows.push(WindowAcc {
+                    start_ms: ts_ms,
+                    end_ms: ts_ms + WINDOW_5H_MS,
+                    calls: 0,
+                    total_tokens: 0,
+                    estimated_cost_usd: 0.0,
+                    touched_dates: HashSet::new(),
+                    matches_filter: false,
+                });
+            }
+            if let Some(cur) = windows.last_mut() {
+                cur.calls += 1;
+                cur.total_tokens += total_tokens;
+                cur.estimated_cost_usd += cost;
+                cur.touched_dates.insert(local_date.clone());
+                if in_filter {
+                    cur.matches_filter = true;
+                }
+            }
+
+            // 2. 按事件实际发生自然日聚合（保证跨午夜拆分与当日总用量严格对齐）
+            let day_acc = daily_map.entry(local_date.clone()).or_default();
+            day_acc.calls += 1;
+            day_acc.total_tokens += total_tokens;
+            day_acc.estimated_cost_usd += cost;
+
+            // 3. 按本机时区自然周聚合
+            if let Ok(d) = NaiveDate::parse_from_str(&local_date, "%Y-%m-%d") {
+                let iso = d.iso_week();
+                let wk_key = format!("{}-W{:02}", iso.year(), iso.week());
+                let wk_acc = weekly_map.entry(wk_key).or_default();
+                wk_acc.calls += 1;
+                wk_acc.total_tokens += total_tokens;
+                wk_acc.estimated_cost_usd += cost;
+            }
+        }
+
+        // 回填每个自然日涉及的 5 小时窗口数，并提取历史单次 5 小时峰值
+        let mut peak_w5h_cost = 0.0_f64;
+        let mut peak_w5h_tokens = 0_u64;
+        let mut peak_w5h_cost_range: Option<String> = None;
+        let mut peak_w5h_tokens_range: Option<String> = None;
+
+        for w in &windows {
+            for d in &w.touched_dates {
+                if let Some(day_acc) = daily_map.get_mut(d) {
+                    day_acc.window_count += 1;
+                }
+            }
+            let range_label = format!(
+                "{} ~ {}",
+                self.format_local_datetime(w.start_ms),
+                self.format_local_datetime(w.end_ms)
+            );
+            if w.estimated_cost_usd > peak_w5h_cost {
+                peak_w5h_cost = w.estimated_cost_usd;
+                peak_w5h_cost_range = Some(range_label.clone());
+            }
+            if w.total_tokens > peak_w5h_tokens {
+                peak_w5h_tokens = w.total_tokens;
+                peak_w5h_tokens_range = Some(range_label);
+            }
+        }
+
+        // 提取历史最高自然周峰值
+        let mut peak_wk_cost = 0.0_f64;
+        let mut peak_wk_tokens = 0_u64;
+        let mut peak_wk_cost_key: Option<String> = None;
+        let mut peak_wk_tokens_key: Option<String> = None;
+        for (wk_key, wk) in &weekly_map {
+            if wk.estimated_cost_usd > peak_wk_cost {
+                peak_wk_cost = wk.estimated_cost_usd;
+                peak_wk_cost_key = Some(wk_key.clone());
+            }
+            if wk.total_tokens > peak_wk_tokens {
+                peak_wk_tokens = wk.total_tokens;
+                peak_wk_tokens_key = Some(wk_key.clone());
+            }
+        }
+
+        // 当前活跃 5 小时窗口状态
+        let current_window = match windows.last() {
+            Some(last) if now_ms < last.end_ms && now_ms >= last.start_ms => {
+                let used_val = pick_value(last.total_tokens, last.estimated_cost_usd);
+                let remaining_secs = ((last.end_ms - now_ms) / 1000).max(0) as u64;
+                CurrentQuotaWindow {
+                    active: true,
+                    start_at: Some(self.format_local_datetime(last.start_ms)),
+                    end_at: Some(self.format_local_datetime(last.end_ms)),
+                    remaining_seconds: remaining_secs,
+                    calls: last.calls,
+                    total_tokens: last.total_tokens,
+                    estimated_cost_usd: last.estimated_cost_usd,
+                    used_value: used_val,
+                    ratio: calc_ratio(used_val, window_5h_limit),
+                }
+            }
+            _ => CurrentQuotaWindow {
+                active: false,
+                start_at: None,
+                end_at: None,
+                remaining_seconds: 0,
+                calls: 0,
+                total_tokens: 0,
+                estimated_cost_usd: 0.0,
+                used_value: 0.0,
+                ratio: calc_ratio(0.0, window_5h_limit),
+            },
+        };
+
+        // 今日累计 5 小时参考额度
+        let today = if let Some(d) = daily_map.get(&today_str) {
+            let used_val = pick_value(d.total_tokens, d.estimated_cost_usd);
+            TodayQuotaStatus {
+                date: today_str.clone(),
+                window_count: d.window_count,
+                calls: d.calls,
+                total_tokens: d.total_tokens,
+                estimated_cost_usd: d.estimated_cost_usd,
+                used_value: used_val,
+                ratio: calc_ratio(used_val, window_5h_limit),
+            }
+        } else {
+            TodayQuotaStatus {
+                date: today_str.clone(),
+                window_count: 0,
+                calls: 0,
+                total_tokens: 0,
+                estimated_cost_usd: 0.0,
+                used_value: 0.0,
+                ratio: calc_ratio(0.0, window_5h_limit),
+            }
+        };
+
+        // 当前自然周参考额度
+        let current_week = if let Some(wk) = weekly_map.get(&current_week_key) {
+            let used_val = pick_value(wk.total_tokens, wk.estimated_cost_usd);
+            WeeklyQuotaStatus {
+                week_key: current_week_key.clone(),
+                start_date: week_monday.format("%Y-%m-%d").to_string(),
+                end_date: week_sunday.format("%Y-%m-%d").to_string(),
+                calls: wk.calls,
+                total_tokens: wk.total_tokens,
+                estimated_cost_usd: wk.estimated_cost_usd,
+                used_value: used_val,
+                ratio: calc_ratio(used_val, weekly_limit),
+            }
+        } else {
+            WeeklyQuotaStatus {
+                week_key: current_week_key.clone(),
+                start_date: week_monday.format("%Y-%m-%d").to_string(),
+                end_date: week_sunday.format("%Y-%m-%d").to_string(),
+                calls: 0,
+                total_tokens: 0,
+                estimated_cost_usd: 0.0,
+                used_value: 0.0,
+                ratio: calc_ratio(0.0, weekly_limit),
+            }
+        };
+
+        // 所选日期区间内按日倒序列表
+        let mut daily_quota: Vec<DailyQuotaRow> = daily_map
+            .into_iter()
+            .filter(|(date, _)| {
+                start_date.map_or(true, |s| date.as_str() >= s)
+                    && end_date.map_or(true, |e| date.as_str() <= e)
+            })
+            .map(|(date, acc)| {
+                let used_val = pick_value(acc.total_tokens, acc.estimated_cost_usd);
+                DailyQuotaRow {
+                    date,
+                    window_count: acc.window_count,
+                    calls: acc.calls,
+                    total_tokens: acc.total_tokens,
+                    estimated_cost_usd: acc.estimated_cost_usd,
+                    used_value: used_val,
+                    ratio: calc_ratio(used_val, window_5h_limit),
+                }
+            })
+            .collect();
+        daily_quota.reverse();
+
+        // 所选日期区间内按时间倒序的 5 小时窗口明细
+        let recent_windows: Vec<QuotaWindowItem> = windows
+            .into_iter()
+            .filter(|w| w.matches_filter)
+            .rev()
+            .map(|w| {
+                let used_val = pick_value(w.total_tokens, w.estimated_cost_usd);
+                let is_active = now_ms < w.end_ms && now_ms >= w.start_ms;
+                QuotaWindowItem {
+                    start_at: self.format_local_datetime(w.start_ms),
+                    end_at: self.format_local_datetime(w.end_ms),
+                    start_ms: w.start_ms,
+                    end_ms: w.end_ms,
+                    is_active,
+                    calls: w.calls,
+                    total_tokens: w.total_tokens,
+                    estimated_cost_usd: w.estimated_cost_usd,
+                    used_value: used_val,
+                    ratio: calc_ratio(used_val, window_5h_limit),
+                }
+            })
+            .collect();
+
+        let calibration = QuotaCalibrationSuggestion {
+            peak_window_5h_cost_usd: peak_w5h_cost,
+            peak_window_5h_tokens: peak_w5h_tokens,
+            peak_window_5h_range: if metric == "tokens" {
+                peak_w5h_tokens_range
+            } else {
+                peak_w5h_cost_range
+            },
+            peak_weekly_cost_usd: peak_wk_cost,
+            peak_weekly_tokens: peak_wk_tokens,
+            peak_week_key: if metric == "tokens" {
+                peak_wk_tokens_key
+            } else {
+                peak_wk_cost_key
+            },
+        };
+
+        Ok(QuotaSummaryResponse {
+            metric: metric.to_string(),
+            window_5h_limit,
+            weekly_limit,
+            window_5h_configured,
+            weekly_configured,
+            current_window,
+            today,
+            current_week,
+            calibration,
+            daily_quota,
+            recent_windows,
+        })
     }
 
     /// 按模型聚合统计

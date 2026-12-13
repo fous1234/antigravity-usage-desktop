@@ -1,13 +1,25 @@
 import { useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, ArrowUpDown, CalendarDays, Flame } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  CalendarDays,
+  ChevronDown,
+  ChevronRight,
+  Clock,
+  Flame,
+} from "lucide-react";
 import {
   BillingPeriod,
   BillingSummaryResponse,
+  DailyQuotaRow,
   formatDeltaRatio,
   formatExact,
   formatPercent,
+  formatQuotaPercent,
   formatTokens,
   formatUsd,
+  QuotaSummaryResponse,
 } from "../types";
 import { useI18n } from "../i18n";
 
@@ -21,20 +33,35 @@ type BillingSortKey =
 
 interface Props {
   data: BillingSummaryResponse | null;
+  quotaSummary: QuotaSummaryResponse | null;
   period: BillingPeriod;
   onPeriodChange: (p: BillingPeriod) => void;
   showEstimatedCost: boolean;
+  onGoSettings: () => void;
 }
 
 export function BillingTab({
   data,
+  quotaSummary,
   period,
   onPeriodChange,
   showEstimatedCost,
+  onGoSettings,
 }: Props) {
   const { t } = useI18n();
   const [sortKey, setSortKey] = useState<BillingSortKey>("bucket");
   const [sortAsc, setSortAsc] = useState(false);
+  const [windowsExpanded, setWindowsExpanded] = useState(false);
+
+  const dailyQuotaMap = useMemo(() => {
+    const map = new Map<string, DailyQuotaRow>();
+    if (quotaSummary) {
+      for (const row of quotaSummary.dailyQuota) {
+        map.set(row.date, row);
+      }
+    }
+    return map;
+  }, [quotaSummary]);
 
   const handleSort = (key: BillingSortKey) => {
     if (sortKey === key) {
@@ -101,6 +128,27 @@ export function BillingTab({
             {t("billingPeriodMonth")}
           </button>
         </div>
+
+        {quotaSummary && (
+          <button
+            onClick={onGoSettings}
+            className="inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-muted)] text-[var(--fg-muted)] hover:text-[var(--fg)] transition cursor-pointer tabular-nums"
+            title={t("quotaLocalEstimateBadge")}
+          >
+            <Clock className="w-3.5 h-3.5" />
+            {quotaSummary.weeklyConfigured
+              ? t("billingWeekSummaryBadge", {
+                  pct: formatQuotaPercent(quotaSummary.currentWeek.ratio),
+                  start: quotaSummary.currentWeek.startDate,
+                  end: quotaSummary.currentWeek.endDate,
+                })
+              : `${t("quotaWeeklyLabel")}: ${
+                  quotaSummary.metric === "cost"
+                    ? formatUsd(quotaSummary.currentWeek.estimatedCostUsd)
+                    : formatTokens(quotaSummary.currentWeek.totalTokens)
+                }`}
+          </button>
+        )}
       </div>
 
       {!data || data.rows.length === 0 ? (
@@ -195,6 +243,14 @@ export function BillingTab({
                     >
                       {t("billingColDelta")}
                     </th>
+                    {period === "day" && (
+                      <th
+                        className="py-3 px-3 font-medium text-right"
+                        title={t("billingColQuota5hTip")}
+                      >
+                        {t("billingColQuota5h")}
+                      </th>
+                    )}
                     <th className="py-3 px-3 font-medium text-right">
                       {t("colNewInput")}
                     </th>
@@ -271,6 +327,51 @@ export function BillingTab({
                             </span>
                           )}
                         </td>
+                        {period === "day" && (() => {
+                          const dq = dailyQuotaMap.get(row.bucket);
+                          const ratio = dq?.ratio ?? null;
+                          const ratioClass =
+                            ratio === null
+                              ? "text-[var(--fg-muted)]"
+                              : ratio >= 1
+                                ? "text-amber-700 dark:text-amber-300 bg-amber-500/15 font-semibold"
+                                : "text-[var(--fg)] bg-[var(--surface-muted)] font-medium";
+                          return (
+                            <td
+                              className="py-3.5 px-3 text-right tabular-nums"
+                              title={
+                                quotaSummary?.window5hConfigured
+                                  ? t("billingColQuota5hTip")
+                                  : t("quotaNotConfigured")
+                              }
+                            >
+                              {ratio !== null ? (
+                                <div className="inline-flex items-center gap-1.5 justify-end">
+                                  <span
+                                    className={`inline-block text-[11px] px-2 py-0.5 rounded-full ${ratioClass}`}
+                                  >
+                                    {formatQuotaPercent(ratio)}
+                                  </span>
+                                  {dq && dq.windowCount > 0 && (
+                                    <span className="text-[10px] text-[var(--fg-muted)]">
+                                      {t("quotaWindowsCount", {
+                                        count: dq.windowCount,
+                                      })}
+                                    </span>
+                                  )}
+                                </div>
+                              ) : (
+                                <span className="text-xs text-[var(--fg-muted)]">
+                                  {dq && dq.windowCount > 0
+                                    ? t("quotaWindowsCount", {
+                                        count: dq.windowCount,
+                                      })
+                                    : "—"}
+                                </span>
+                              )}
+                            </td>
+                          );
+                        })()}
                         <td className="py-3.5 px-3 text-right tabular-nums text-sky-600 dark:text-sky-400">
                           {formatTokens(row.metrics.inputTokens)}
                         </td>
@@ -297,6 +398,123 @@ export function BillingTab({
               </table>
             </div>
           </div>
+
+          {/* 可折叠的 5 小时活动窗口明细列表 */}
+          {quotaSummary && (
+            <div className="bento-card overflow-hidden">
+              <button
+                onClick={() => setWindowsExpanded((v) => !v)}
+                className="w-full px-5 py-3.5 flex items-center justify-between text-left hover:bg-[var(--surface-muted)]/60 transition cursor-pointer"
+              >
+                <span className="text-sm font-semibold flex items-center gap-2">
+                  {windowsExpanded ? (
+                    <ChevronDown className="w-4 h-4 text-[var(--fg-muted)]" />
+                  ) : (
+                    <ChevronRight className="w-4 h-4 text-[var(--fg-muted)]" />
+                  )}
+                  <Clock className="w-4 h-4 text-[var(--fg-muted)]" />
+                  {t("billingWindowsToggle", {
+                    count: quotaSummary.recentWindows.length,
+                  })}
+                </span>
+                <span className="text-[11px] text-[var(--fg-muted)]">
+                  {t("quotaLocalEstimateBadge")}
+                </span>
+              </button>
+
+              {windowsExpanded && (
+                <div className="border-t border-[var(--border)] overflow-x-auto">
+                  {quotaSummary.recentWindows.length === 0 ? (
+                    <div className="p-8 text-center text-xs text-[var(--fg-muted)]">
+                      {t("billingWindowsEmpty")}
+                    </div>
+                  ) : (
+                    <table className="w-full text-sm text-left">
+                      <thead className="text-xs text-[var(--fg-muted)] bg-[var(--surface-muted)]/70 border-b border-[var(--border)]">
+                        <tr>
+                          <th className="py-2.5 px-4 font-medium">
+                            {t("billingWindowColRange")}
+                          </th>
+                          <th className="py-2.5 px-3 font-medium text-center">
+                            {t("billingWindowColStatus")}
+                          </th>
+                          <th className="py-2.5 px-3 font-medium text-right">
+                            {t("colCalls")}
+                          </th>
+                          <th className="py-2.5 px-3 font-medium text-right">
+                            {t("colTotalTokens")}
+                          </th>
+                          {showEstimatedCost && (
+                            <th className="py-2.5 px-3 font-medium text-right">
+                              {t("colEstCost")}
+                            </th>
+                          )}
+                          <th className="py-2.5 px-4 font-medium text-right">
+                            {t("billingWindowColRatio")}
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[var(--border-subtle)]">
+                        {quotaSummary.recentWindows.slice(0, 60).map((w) => (
+                          <tr
+                            key={w.startMs}
+                            className="hover:bg-[var(--surface-muted)]/60 transition"
+                          >
+                            <td className="py-2.5 px-4 font-mono text-xs">
+                              {w.startAt} ~ {w.endAt.slice(5)}
+                            </td>
+                            <td className="py-2.5 px-3 text-center">
+                              <span
+                                className={`inline-block text-[10px] px-2 py-0.5 rounded-full font-medium ${
+                                  w.isActive
+                                    ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                                    : "bg-[var(--surface-muted)] text-[var(--fg-muted)]"
+                                }`}
+                              >
+                                {w.isActive
+                                  ? t("billingWindowActive")
+                                  : t("billingWindowClosed")}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-3 text-right tabular-nums text-[var(--fg-muted)]">
+                              {formatExact(w.calls)}
+                            </td>
+                            <td className="py-2.5 px-3 text-right tabular-nums font-medium">
+                              {formatTokens(w.totalTokens)}
+                            </td>
+                            {showEstimatedCost && (
+                              <td className="py-2.5 px-3 text-right tabular-nums text-[var(--fg-muted)]">
+                                {formatUsd(w.estimatedCostUsd)}
+                              </td>
+                            )}
+                            <td className="py-2.5 px-4 text-right tabular-nums">
+                              {w.ratio !== null ? (
+                                <span
+                                  className={`inline-block text-[11px] px-2 py-0.5 rounded-full font-medium ${
+                                    w.ratio >= 1
+                                      ? "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+                                      : w.ratio >= 0.8
+                                        ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                                        : "bg-[var(--surface-muted)] text-[var(--fg)]"
+                                  }`}
+                                >
+                                  {formatQuotaPercent(w.ratio)}
+                                </span>
+                              ) : (
+                                <span className="text-xs text-[var(--fg-muted)]">
+                                  —
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
         </>
       )}
     </div>

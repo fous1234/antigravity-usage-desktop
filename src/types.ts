@@ -32,6 +32,93 @@ export interface BudgetStatusResponse {
   monthly: BudgetPeriodStatus;
 }
 
+export type QuotaMetric = "cost" | "tokens";
+
+export interface QuotaSettings {
+  metric: QuotaMetric;
+  window5hLimit: number;
+  weeklyLimit: number;
+}
+
+export interface QuotaWindowItem {
+  startAt: string;
+  endAt: string;
+  startMs: number;
+  endMs: number;
+  isActive: boolean;
+  calls: number;
+  totalTokens: number;
+  estimatedCostUsd: number;
+  usedValue: number;
+  ratio: number | null;
+}
+
+export interface CurrentQuotaWindow {
+  active: boolean;
+  startAt: string | null;
+  endAt: string | null;
+  remainingSeconds: number;
+  calls: number;
+  totalTokens: number;
+  estimatedCostUsd: number;
+  usedValue: number;
+  ratio: number | null;
+}
+
+export interface TodayQuotaStatus {
+  date: string;
+  windowCount: number;
+  calls: number;
+  totalTokens: number;
+  estimatedCostUsd: number;
+  usedValue: number;
+  ratio: number | null;
+}
+
+export interface WeeklyQuotaStatus {
+  weekKey: string;
+  startDate: string;
+  endDate: string;
+  calls: number;
+  totalTokens: number;
+  estimatedCostUsd: number;
+  usedValue: number;
+  ratio: number | null;
+}
+
+export interface QuotaCalibrationSuggestion {
+  peakWindow5hCostUsd: number;
+  peakWindow5hTokens: number;
+  peakWindow5hRange: string | null;
+  peakWeeklyCostUsd: number;
+  peakWeeklyTokens: number;
+  peakWeekKey: string | null;
+}
+
+export interface DailyQuotaRow {
+  date: string;
+  windowCount: number;
+  calls: number;
+  totalTokens: number;
+  estimatedCostUsd: number;
+  usedValue: number;
+  ratio: number | null;
+}
+
+export interface QuotaSummaryResponse {
+  metric: QuotaMetric;
+  window5hLimit: number;
+  weeklyLimit: number;
+  window5hConfigured: boolean;
+  weeklyConfigured: boolean;
+  currentWindow: CurrentQuotaWindow;
+  today: TodayQuotaStatus;
+  currentWeek: WeeklyQuotaStatus;
+  calibration: QuotaCalibrationSuggestion;
+  dailyQuota: DailyQuotaRow[];
+  recentWindows: QuotaWindowItem[];
+}
+
 export type ExportFormat =
   | "csv-sessions"
   | "csv-projects"
@@ -57,6 +144,7 @@ export interface AppSettings {
   startMinimized: boolean;
   autoCheckUpdates: boolean;
   budget: BudgetSettings;
+  quota: QuotaSettings;
   modelPricing: ModelPricing[];
 }
 
@@ -232,6 +320,8 @@ export const api = {
       endDate,
       period,
     }),
+  getQuotaSummary: (startDate: string | null, endDate: string | null) =>
+    invoke<QuotaSummaryResponse>("get_quota_summary", { startDate, endDate }),
   getProjectBreakdown: (startDate: string | null, endDate: string | null) =>
     invoke<ProjectUsage[]>("get_project_breakdown", { startDate, endDate }),
   getProjectDetail: (
@@ -322,6 +412,27 @@ export function formatDeltaRatio(ratio: number | null): string {
   const sign = pct > 0 ? "+" : "";
   if (Math.abs(pct) >= 999) return `${sign}${Math.round(pct)}%`;
   return `${sign}${pct.toFixed(1)}%`;
+}
+
+/** 格式化 5 小时 / 周参考额度百分比（可超过 100%，如 110%） */
+export function formatQuotaPercent(ratio: number | null): string {
+  if (ratio === null || !Number.isFinite(ratio)) return "—";
+  const pct = ratio * 100;
+  if (pct >= 100) return `${Math.round(pct)}%`;
+  if (pct >= 10) return `${pct.toFixed(0)}%`;
+  return `${pct.toFixed(1)}%`;
+}
+
+/** 格式化倒计时剩余秒数（如 2h 15m 或 2小时15分） */
+export function formatDurationShort(secs: number, isEn: boolean): string {
+  const safe = Math.max(0, Math.floor(secs));
+  const hours = Math.floor(safe / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+  if (hours > 0) {
+    return isEn ? `${hours}h ${mins}m` : `${hours}小时${mins}分`;
+  }
+  const displayMins = Math.max(1, mins);
+  return isEn ? `${displayMins}m` : `${displayMins}分钟`;
 }
 
 /** 从时间戳或日期字符串中提取本机 YYYY-MM-DD 日期键 */

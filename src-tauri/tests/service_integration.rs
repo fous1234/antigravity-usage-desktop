@@ -797,6 +797,144 @@ fn billing_breakdown_day_month_deltas_and_empty_range() {
 }
 
 #[test]
+fn quota_5h_windows_daily_accumulation_midnight_split_and_calibration() {
+    use antigravity_usage_desktop_lib::models::QuotaSettings;
+    use chrono::DateTime;
+
+    let temp = tempdir().unwrap();
+    let data_dir = temp.path().join("antigravity");
+    let cache_db = temp.path().join("cache.db");
+
+    // 全部按 UTC+8 构造精确时间场景：
+    // 1) 2026-12-07（周一）09:00 和 11:00：同一 5h 窗口（09:00 ~ 14:00），共 500,000 tokens
+    // 2) 2026-12-07（周一）15:00：间隔已超 5h，开启第 2 个窗口（15:00 ~ 20:00），600,000 tokens
+    //    => 当日两段分别消耗 50% 与 60%，当日累计严格为 110% (1.10)
+    // 3) 2026-12-07（周一）23:30 + 2026-12-08（周二）01:00：跨午夜单窗口（23:30 ~ 次日 04:30）
+    //    周一贡献 200,000 tokens，周二贡献 300,000 tokens（整窗共 500,000 tokens）
+    write_transcript(
+        &data_dir,
+        "conv-quota-1",
+        &[
+            r#"{"type":"PLANNER_RESPONSE","created_at":"2026-12-07T01:00:00Z","model":"gemini-4-neon-medium","input_tokens":300000,"cache_read_tokens":0,"output_tokens":0}"#,
+            r#"{"type":"PLANNER_RESPONSE","created_at":"2026-12-07T03:00:00Z","model":"gemini-4-neon-medium","input_tokens":200000,"cache_read_tokens":0,"output_tokens":0}"#,
+            r#"{"type":"PLANNER_RESPONSE","created_at":"2026-12-07T07:00:00Z","model":"gemini-4-neon-medium","input_tokens":600000,"cache_read_tokens":0,"output_tokens":0}"#,
+        ],
+    );
+    write_transcript(
+        &data_dir,
+        "conv-quota-2",
+        &[
+            r#"{"type":"PLANNER_RESPONSE","created_at":"2026-12-07T15:30:00Z","model":"gemini-4-neon-medium","input_tokens":200000,"cache_read_tokens":0,"output_tokens":0}"#,
+            r#"{"type":"PLANNER_RESPONSE","created_at":"2026-12-07T17:00:00Z","model":"gemini-4-neon-medium","input_tokens":300000,"cache_read_tokens":0,"output_tokens":0}"#,
+        ],
+    );
+
+    let service = UsageService::with_timezone_offset(cache_db, 8 * 3600);
+    service.sync(&data_dir, false).unwrap();
+    let pricing = default_model_pricing();
+
+    // 场景 A：按 tokens 口径，单次 5h 基准 = 1,000,000 tokens，周基准 = 3,200,000 tokens
+    // 注入参考时间：2026-12-08 02:30 (UTC+8 => 2026-12-07T18:30:00Z)，处于跨午夜活跃窗口内（剩余 2 小时 = 7200 秒）
+    let active_now_ms = DateTime::parse_from_rfc3339("2026-12-07T18:30:00Z")
+        .unwrap()
+        .timestamp_millis();
+    let quota_tokens = QuotaSettings {
+        metric: "tokens".to_string(),
+        window_5h_limit: 1_000_000.0,
+        weekly_limit: 3_200_000.0,
+    };
+
+    let res = service
+        .get_quota_summary_at(None, None, &quota_tokens, &pricing, active_now_ms)
+        .unwrap();
+
+    assert_eq!(res.metric, "tokens");
+    assert!(res.window_5h_configured);
+    assert!(res.weekly_configured);
+
+    // 应切分为 3 个独立 5 小时窗口（倒序排列：跨午夜窗口 -> 下午窗口 -> 上午窗口）
+    assert_eq!(res.recent_windows.len(), 3);
+    assert!(res.recent_windows[0].is_active);
+    assert_eq!(res.recent_windows[0].total_tokens, 500_000);
+    assert!((res.recent_windows[0].ratio.unwrap() - 0.5).abs() < 1e-6);
+
+    assert!(!res.recent_windows[1].is_active);
+    assert_eq!(res.recent_windows[1].total_tokens, 600_000);
+    assert!((res.recent_windows[1].ratio.unwrap() - 0.6).abs() < 1e-6);
+
+    assert!(!res.recent_windows[2].is_active);
+    assert_eq!(res.recent_windows[2].total_tokens, 500_000);
+    assert!((res.recent_windows[2].ratio.unwrap() - 0.5).abs() < 1e-6);
+
+    // 当前活跃窗口倒计时应为 7200 秒（02:30 到 04:30）
+    assert!(res.current_window.active);
+    assert_eq!(res.current_window.remaining_seconds, 7200);
+    assert_eq!(res.current_window.total_tokens, 500_000);
+    assert!((res.current_window.ratio.unwrap() - 0.5).abs() < 1e-6);
+
+    // 跨午夜按日归属：
+    // 2026-12-08（今日）仅计入 01:00 的 300,000 => 30%（涉及 1 个窗口）
+    assert_eq!(res.today.date, "2026-12-08");
+    assert_eq!(res.today.window_count, 1);
+    assert_eq!(res.today.total_tokens, 300_000);
+    assert!((res.today.ratio.unwrap() - 0.3).abs() < 1e-6);
+
+    // 2026-12-07 计入 500k + 600k + 200k = 1,300,000 => 130%（单日累计超 100%，涉及 3 个窗口）
+    let day_07 = res
+        .daily_quota
+        .iter()
+        .find(|d| d.date == "2026-12-07")
+        .expect("应包含 2026-12-07");
+    assert_eq!(day_07.window_count, 3);
+    assert_eq!(day_07.total_tokens, 1_300_000);
+    assert!((day_07.ratio.unwrap() - 1.3).abs() < 1e-6);
+
+    // 自然周（2026-12-07 ~ 2026-12-13）总计 1,600,000 / 3,200,000 => 50%
+    assert_eq!(res.current_week.start_date, "2026-12-07");
+    assert_eq!(res.current_week.end_date, "2026-12-13");
+    assert_eq!(res.current_week.total_tokens, 1_600_000);
+    assert!((res.current_week.ratio.unwrap() - 0.5).abs() < 1e-6);
+
+    // 历史峰值校准建议：5h 最高为 600,000 tokens，自然周最高为 1,600,000 tokens
+    assert_eq!(res.calibration.peak_window_5h_tokens, 600_000);
+    assert_eq!(res.calibration.peak_weekly_tokens, 1_600_000);
+    assert!(res.calibration.peak_window_5h_range.is_some());
+    assert!(res.calibration.peak_week_key.is_some());
+
+    // 场景 B：超时失活（05:00 已过 04:30）+ cost 口径切换（gemini-4-neon 输入单价 $1.25/M）
+    let expired_now_ms = DateTime::parse_from_rfc3339("2026-12-07T21:00:00Z")
+        .unwrap()
+        .timestamp_millis();
+    let quota_cost = QuotaSettings {
+        metric: "cost".to_string(),
+        window_5h_limit: 1.0, // $1.00
+        weekly_limit: 4.0,    // $4.00
+    };
+    let res_cost = service
+        .get_quota_summary_at(Some("2026-12-07"), Some("2026-12-07"), &quota_cost, &pricing, expired_now_ms)
+        .unwrap();
+    assert!(!res_cost.current_window.active);
+    assert_eq!(res_cost.current_window.remaining_seconds, 0);
+    assert_eq!(res_cost.current_window.used_value, 0.0);
+    // 1.6M * $1.25/M = $2.00 => 周额度 $2.00 / $4.00 = 50%
+    assert!((res_cost.current_week.estimated_cost_usd - 2.0).abs() < 1e-6);
+    assert!((res_cost.current_week.ratio.unwrap() - 0.5).abs() < 1e-6);
+    // 仅筛选 2026-12-07 时，daily_quota 仅返回 1 行
+    assert_eq!(res_cost.daily_quota.len(), 1);
+    assert_eq!(res_cost.daily_quota[0].date, "2026-12-07");
+
+    // 场景 C：未配置基准（limit = 0）时平滑降级，不出现 NaN / 除零
+    let unconfigured = service
+        .get_quota_summary_at(None, None, &QuotaSettings::default(), &pricing, active_now_ms)
+        .unwrap();
+    assert!(!unconfigured.window_5h_configured);
+    assert!(!unconfigured.weekly_configured);
+    assert!(unconfigured.current_window.ratio.is_none());
+    assert!(unconfigured.today.ratio.is_none());
+    assert!(unconfigured.current_week.ratio.is_none());
+}
+
+#[test]
 #[ignore = "仅用于本机真实 Antigravity 数据只读联调验收"]
 fn real_local_antigravity_smoke_test() {
     let data_dir = antigravity_usage_desktop_lib::settings::default_antigravity_data_dir();
