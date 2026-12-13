@@ -144,6 +144,43 @@ export interface SessionRow {
   children: SessionChildRow[];
 }
 
+export interface ProjectDetailResponse {
+  projectName: string;
+  projectPath: string;
+  summary: UsageMetrics;
+  sessionCount: number;
+  activeDays: number;
+  trend: TrendPoint[];
+  sessions: SessionRow[];
+}
+
+export interface SessionTurnDetail {
+  seq: number;
+  createdAt: string;
+  model: string;
+  inputTokens: number;
+  cacheReadTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  estimatedCostUsd: number;
+  toolCallsCount: number;
+  toolNames: string[];
+  status: string;
+}
+
+export interface SessionDetailResponse {
+  conversationId: string;
+  title: string;
+  projectName: string;
+  projectPath: string;
+  agentName: string;
+  isSideQuestion: boolean;
+  logPath: string;
+  logExists: boolean;
+  summary: UsageMetrics;
+  turns: SessionTurnDetail[];
+}
+
 export type DatePreset = "today" | "7d" | "30d" | "all" | "custom";
 export type Granularity = "day" | "week" | "month";
 
@@ -163,6 +200,18 @@ export const api = {
     }),
   getProjectBreakdown: (startDate: string | null, endDate: string | null) =>
     invoke<ProjectUsage[]>("get_project_breakdown", { startDate, endDate }),
+  getProjectDetail: (
+    projectPath: string,
+    startDate: string | null,
+    endDate: string | null,
+    granularity: Granularity,
+  ) =>
+    invoke<ProjectDetailResponse>("get_project_detail", {
+      projectPath,
+      startDate,
+      endDate,
+      granularity,
+    }),
   getModelBreakdown: (startDate: string | null, endDate: string | null) =>
     invoke<ModelUsage[]>("get_model_breakdown", { startDate, endDate }),
   getSessions: (
@@ -177,6 +226,18 @@ export const api = {
       search,
       sortBy,
     }),
+  getSessionDetail: (
+    conversationId: string,
+    startDate: string | null,
+    endDate: string | null,
+  ) =>
+    invoke<SessionDetailResponse>("get_session_detail", {
+      conversationId,
+      startDate,
+      endDate,
+    }),
+  revealSessionLog: (conversationId: string) =>
+    invoke<void>("reveal_session_log", { conversationId }),
   getSettings: () => invoke<SettingsResponse>("get_settings"),
   saveSettings: (newSettings: AppSettings) =>
     invoke<SettingsResponse>("save_settings", { newSettings }),

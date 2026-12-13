@@ -177,6 +177,29 @@ const zhCN = {
   tipSaved: "设置已保存",
   tipSaveFailed: "保存失败: {err}",
   tipPricingReset: "已恢复内置单价，请点击保存生效",
+
+  // 项目下钻与排序
+  projectClickHint: "点击列头可排序，点击任意项目行下钻查看趋势与会话",
+  projectBackToList: "返回项目列表",
+  projectDetailLoading: "正在加载项目下钻明细...",
+  projectDetailFailed: "加载项目明细失败: {err}",
+  projectDetailTrendTitle: "项目 Token 消耗趋势",
+  projectDetailSessionsTitle: "关联会话（{count}）",
+
+  // 会话详情抽屉
+  btnViewDetail: "详情",
+  drawerTitle: "会话逐轮调用明细",
+  drawerLoading: "正在读取本地逐轮调用时间线...",
+  drawerFailed: "读取会话明细失败: {err}",
+  drawerPrivacyHint: "隐私保护：仅展示结构化 Token 指标与工具名称，绝不读取或显示对话正文。",
+  drawerRevealLog: "定位原始日志",
+  drawerLogMissing: "原始 transcript.jsonl 已不存在（仍可查看缓存指标）",
+  drawerRevealFailed: "定位文件失败: {err}",
+  drawerTurnsTitle: "逐轮调用时间线（{count} 轮）",
+  drawerTurnsEmpty: "当前时间范围内无调用记录",
+  drawerTurnSeq: "第 {n} 轮",
+  drawerTurnTools: "工具调用",
+  drawerNoTools: "无工具调用",
 } as const;
 
 export type I18nKey = keyof typeof zhCN;
@@ -349,6 +372,29 @@ const enUS: Record<I18nKey, string> = {
   tipSaved: "Settings saved",
   tipSaveFailed: "Save failed: {err}",
   tipPricingReset: "Default pricing restored. Click Save to apply.",
+
+  // Project drill-down & sorting
+  projectClickHint: "Click column headers to sort; click any project row to drill down",
+  projectBackToList: "Back to Projects",
+  projectDetailLoading: "Loading project breakdown...",
+  projectDetailFailed: "Failed to load project detail: {err}",
+  projectDetailTrendTitle: "Project Token Trend",
+  projectDetailSessionsTitle: "Project Sessions ({count})",
+
+  // Session detail drawer
+  btnViewDetail: "Details",
+  drawerTitle: "Session Turn Timeline",
+  drawerLoading: "Loading local turn-by-turn timeline...",
+  drawerFailed: "Failed to load session details: {err}",
+  drawerPrivacyHint: "Privacy: Shows structured token metrics and tool names only — prompt text and code are never read or displayed.",
+  drawerRevealLog: "Reveal Raw Log",
+  drawerLogMissing: "Raw transcript.jsonl is no longer on disk (cached metrics still available)",
+  drawerRevealFailed: "Failed to reveal file: {err}",
+  drawerTurnsTitle: "Turn-by-Turn Timeline ({count} turns)",
+  drawerTurnsEmpty: "No model calls in the selected date range",
+  drawerTurnSeq: "Turn #{n}",
+  drawerTurnTools: "Tools",
+  drawerNoTools: "No tool calls",
 };
 
 interface I18nContextValue {

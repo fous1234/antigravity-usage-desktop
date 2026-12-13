@@ -588,6 +588,125 @@ fn v03_settings_backward_compat_and_tray_tooltip_formatting() {
 }
 
 #[test]
+fn project_drilldown_session_turns_tool_names_privacy_and_path_guard() {
+    use antigravity_usage_desktop_lib::service::validate_session_log_path;
+
+    let temp = tempdir().unwrap();
+    let data_dir = temp.path().join("antigravity");
+    let cache_db = temp.path().join("cache.db");
+
+    // 构造两个不同项目的会话，并在日志中埋入敏感 Prompt 正文与工具调用
+    write_transcript(
+        &data_dir,
+        "conv-alpha",
+        &[
+            r#"{"type":"USER_MESSAGE","text":"SECRET_PROMPT_DO_NOT_LEAK_12345"}"#,
+            r#"{"type":"PLANNER_RESPONSE","created_at":"2026-12-12T03:00:00Z","model":"gemini-4-neon-medium","input_tokens":400,"cache_read_tokens":200,"output_tokens":100,"status":"OK","text":"SECRET_ASSISTANT_REPLY_67890","tool_calls":[{"name":"read_file","arguments":{"path":"secret.env"}},{"function":{"name":"run_command"}}]}"#,
+            r#"{"type":"PLANNER_RESPONSE","created_at":"2026-12-13T04:00:00Z","model":"gemini-4-neon-medium","input_tokens":300,"cache_read_tokens":100,"output_tokens":50,"status":"OK","tool_calls":[]}"#,
+        ],
+    );
+    write_transcript(
+        &data_dir,
+        "conv-beta",
+        &[
+            r#"{"type":"PLANNER_RESPONSE","created_at":"2026-12-13T05:00:00Z","model":"gemini-4-hydrogen","input_tokens":500,"cache_read_tokens":0,"output_tokens":100,"status":"OK"}"#,
+        ],
+    );
+
+    let meta_conn = Connection::open(data_dir.join("conversation_summaries.db")).unwrap();
+    meta_conn
+        .execute_batch(
+            "
+            PRAGMA journal_mode = WAL;
+            CREATE TABLE conversation_summaries (
+                conversation_id TEXT PRIMARY KEY,
+                title TEXT,
+                preview TEXT,
+                workspace_uris TEXT,
+                parent_conversation_id TEXT,
+                nesting_depth INTEGER,
+                agent_name TEXT,
+                last_modified_time TEXT
+            );
+            INSERT INTO conversation_summaries VALUES (
+                'conv-alpha', 'Alpha Task', '', '[\"file:///d:/work/project-alpha\"]',
+                '', 0, '', '2026-12-13 04:00:00+00:00'
+            );
+            INSERT INTO conversation_summaries VALUES (
+                'conv-beta', 'Beta Task', '', '[\"file:///d:/work/project-beta\"]',
+                '', 0, '', '2026-12-13 05:00:00+00:00'
+            );
+            ",
+        )
+        .unwrap();
+    drop(meta_conn);
+
+    let service = UsageService::with_timezone_offset(cache_db, 8 * 3600);
+    service.sync(&data_dir, false).unwrap();
+    let pricing = default_model_pricing();
+
+    // 1. 项目下钻：先通过项目汇总拿到实际规范化路径，再下钻并断言严格隔离 project-alpha
+    let projects = service.get_project_breakdown(None, None, &pricing).unwrap();
+    let alpha_proj = projects
+        .iter()
+        .find(|p| p.project_name == "project-alpha")
+        .expect("应识别出 project-alpha");
+    let alpha_detail = service
+        .get_project_detail(&alpha_proj.project_path, None, None, "day", &pricing)
+        .unwrap();
+    assert_eq!(alpha_detail.project_name, "project-alpha");
+    assert_eq!(alpha_detail.session_count, 1);
+    assert_eq!(alpha_detail.active_days, 2);
+    assert_eq!(alpha_detail.summary.total_tokens, 1150);
+    assert_eq!(alpha_detail.trend.len(), 2);
+    assert_eq!(alpha_detail.sessions.len(), 1);
+    assert_eq!(alpha_detail.sessions[0].conversation_id, "conv-alpha");
+
+    // 2. 会话详情：应返回逐轮时间线 + 精准工具名称，且绝不泄露任何敏感正文
+    let sess_detail = service
+        .get_session_detail(&data_dir, "conv-alpha", None, None, &pricing)
+        .unwrap();
+    assert!(sess_detail.log_exists);
+    assert_eq!(sess_detail.turns.len(), 2);
+    assert_eq!(
+        sess_detail.turns[0].tool_names,
+        vec!["read_file".to_string(), "run_command".to_string()]
+    );
+    assert!(sess_detail.turns[1].tool_names.is_empty());
+
+    let serialized = serde_json::to_string(&sess_detail).unwrap();
+    assert!(
+        !serialized.contains("SECRET_PROMPT_DO_NOT_LEAK_12345"),
+        "会话详情响应严禁泄露用户 Prompt 正文"
+    );
+    assert!(
+        !serialized.contains("SECRET_ASSISTANT_REPLY_67890"),
+        "会话详情响应严禁泄露模型回复正文"
+    );
+    assert!(
+        !serialized.contains("secret.env"),
+        "会话详情响应严禁泄露工具调用参数"
+    );
+
+    // 3. 删除原始 transcript.jsonl 后：仍能正常返回 SQLite 指标，log_exists=false 平滑降级
+    let log_file = data_dir.join("brain/conv-alpha/.system_generated/logs/transcript.jsonl");
+    fs::remove_file(&log_file).unwrap();
+    let degraded = service
+        .get_session_detail(&data_dir, "conv-alpha", None, None, &pricing)
+        .unwrap();
+    assert!(!degraded.log_exists);
+    assert_eq!(degraded.turns.len(), 2);
+    assert!(degraded.turns[0].tool_names.is_empty());
+
+    // 4. 路径安全校验：拒绝路径穿越与非法会话 ID
+    assert!(validate_session_log_path(&data_dir, "../etc/passwd").is_err());
+    assert!(validate_session_log_path(&data_dir, "..\\secret").is_err());
+    assert!(validate_session_log_path(&data_dir, "").is_err());
+    assert!(validate_session_log_path(&data_dir, "conv-alpha").is_err()); // 已被删除
+    assert!(validate_session_log_path(&data_dir, "conv-beta").is_ok());
+}
+
+#[test]
 #[ignore = "仅用于本机真实 Antigravity 数据只读联调验收"]
 fn real_local_antigravity_smoke_test() {
     let data_dir = antigravity_usage_desktop_lib::settings::default_antigravity_data_dir();

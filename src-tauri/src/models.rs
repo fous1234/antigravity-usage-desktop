@@ -254,3 +254,49 @@ pub struct ExportResult {
     pub format: String,
     pub rows: usize,
 }
+
+/// 项目下钻详情响应体（独立 KPI、趋势序列与关联会话树）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectDetailResponse {
+    pub project_name: String,
+    pub project_path: String,
+    pub summary: UsageMetrics,
+    pub session_count: usize,
+    pub active_days: usize,
+    pub trend: Vec<TrendPoint>,
+    pub sessions: Vec<SessionRow>,
+}
+
+/// 会话逐轮调用明细（仅含结构化指标与工具名称，绝不包含对话正文）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionTurnDetail {
+    pub seq: i64,
+    pub created_at: String,
+    pub model: String,
+    pub input_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub output_tokens: u64,
+    pub total_tokens: u64,
+    pub estimated_cost_usd: f64,
+    pub tool_calls_count: u64,
+    pub tool_names: Vec<String>,
+    pub status: String,
+}
+
+/// 会话详情抽屉响应体
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionDetailResponse {
+    pub conversation_id: String,
+    pub title: String,
+    pub project_name: String,
+    pub project_path: String,
+    pub agent_name: String,
+    pub is_side_question: bool,
+    pub log_path: String,
+    pub log_exists: bool,
+    pub summary: UsageMetrics,
+    pub turns: Vec<SessionTurnDetail>,
+}
