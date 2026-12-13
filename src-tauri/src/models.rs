@@ -94,6 +94,12 @@ impl Default for BudgetSettings {
 pub struct AppSettings {
     /// 自定义 Antigravity 数据目录（为空则自动探测默认目录）
     pub custom_data_dir: Option<String>,
+    /// 自定义 Qoder 数据目录（为空则自动探测默认 ~/.qoder/projects）
+    #[serde(default)]
+    pub qoder_data_dir: Option<String>,
+    /// 是否启用 Qoder 统计与后台文件监听（默认开启）
+    #[serde(default = "default_true")]
+    pub qoder_enabled: bool,
     /// 界面主题："system" | "light" | "dark"
     pub theme: String,
     /// 界面语言："zh-CN" | "en-US"
@@ -135,6 +141,9 @@ pub struct SettingsResponse {
     pub effective_data_dir: String,
     pub data_dir_valid: bool,
     pub has_metadata_db: bool,
+    pub default_qoder_data_dir: String,
+    pub effective_qoder_data_dir: String,
+    pub qoder_dir_valid: bool,
 }
 
 /// 增量同步扫描结果摘要
@@ -168,6 +177,23 @@ pub struct UsageMetrics {
 }
 
 impl UsageMetrics {
+    /// 累加单条模型调用事件
+    pub fn add_event(
+        &mut self,
+        input_tokens: u64,
+        cache_read_tokens: u64,
+        output_tokens: u64,
+        estimated_cost_usd: f64,
+        tool_calls: u64,
+    ) {
+        self.calls += 1;
+        self.input_tokens += input_tokens;
+        self.cache_read_tokens += cache_read_tokens;
+        self.output_tokens += output_tokens;
+        self.estimated_cost_usd += estimated_cost_usd;
+        self.tool_calls += tool_calls;
+    }
+
     /// 根据基础计数重算派生指标（总输入、总 Token、缓存命中率）
     pub fn finalize(&mut self) {
         self.total_input_tokens = self.input_tokens + self.cache_read_tokens;
@@ -518,4 +544,158 @@ pub struct QuotaSummaryResponse {
     pub daily_quota: Vec<DailyQuotaRow>,
     /// 所选日期区间内按时间倒序的 5 小时窗口明细
     pub recent_windows: Vec<QuotaWindowItem>,
+}
+
+// ============================================================
+// Qoder 独立统计数据结构（与 Antigravity 物理隔离）
+// ============================================================
+
+/// Qoder 增量同步扫描结果摘要
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QoderSyncSummary {
+    pub dir_detected: bool,
+    pub total_files: usize,
+    pub parsed_files: usize,
+    pub skipped_files: usize,
+    pub removed_files: usize,
+    pub skipped_bad_lines: usize,
+    pub total_events: u64,
+    pub elapsed_ms: u64,
+    pub data_dir: String,
+}
+
+/// Qoder 按项目或按模型的分布统计项
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QoderBreakdownItem {
+    /// 原始键（项目路径或原始模型名）
+    pub key: String,
+    /// 展示名（项目短名或清洗后的模型名）
+    pub label: String,
+    /// 完整路径或原始模型标识（用于副标题与筛选）
+    pub subtitle: String,
+    pub sessions: u64,
+    pub metrics: UsageMetrics,
+    pub share_ratio: f64,
+    /// 是否命中至少一条模型单价配置（用于区分 $0 与 --）
+    pub pricing_matched: bool,
+}
+
+/// Qoder 总览看板响应
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QoderOverviewResponse {
+    pub dir_detected: bool,
+    pub totals: UsageMetrics,
+    pub total_sessions: u64,
+    pub subagent_sessions: u64,
+    pub active_days: u64,
+    pub pricing_matched: bool,
+    pub daily_series: Vec<TrendPoint>,
+    pub top_projects: Vec<QoderBreakdownItem>,
+    pub top_models: Vec<QoderBreakdownItem>,
+}
+
+/// Qoder 项目与模型双视图响应
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QoderBreakdownResponse {
+    pub dir_detected: bool,
+    pub totals: UsageMetrics,
+    pub projects: Vec<QoderBreakdownItem>,
+    pub models: Vec<QoderBreakdownItem>,
+}
+
+/// Qoder 子智能体会话摘要
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QoderSubagentSummary {
+    pub session_id: String,
+    pub short_id: String,
+    pub primary_model: String,
+    pub log_size_bytes: u64,
+    pub started_at_ms: i64,
+    pub last_activity_ms: i64,
+    pub metrics: UsageMetrics,
+    pub pricing_matched: bool,
+}
+
+/// Qoder 会话明细行（零对话文本）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QoderSessionRow {
+    pub session_id: String,
+    pub short_id: String,
+    pub local_date: String,
+    pub project_name: String,
+    pub project_path: String,
+    pub primary_model: String,
+    pub models: Vec<String>,
+    pub started_at_ms: i64,
+    pub last_activity_ms: i64,
+    pub log_size_bytes: u64,
+    pub metrics: UsageMetrics,
+    pub pricing_matched: bool,
+    pub subagent_count: u64,
+    pub subagents: Vec<QoderSubagentSummary>,
+}
+
+/// Qoder 会话列表查询条件
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QoderSessionQuery {
+    pub project: Option<String>,
+    pub model: Option<String>,
+    pub page: Option<u32>,
+    pub page_size: Option<u32>,
+}
+
+/// Qoder 会话分页响应
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QoderSessionsResponse {
+    pub dir_detected: bool,
+    pub total: u64,
+    pub page: u32,
+    pub page_size: u32,
+    pub items: Vec<QoderSessionRow>,
+    pub available_projects: Vec<String>,
+    pub available_models: Vec<String>,
+}
+
+/// Qoder 单次 LLM 调用事件（零对话文本）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QoderSessionCallEvent {
+    pub event_key: String,
+    pub timestamp_ms: i64,
+    pub is_subagent: bool,
+    pub subagent_short_id: Option<String>,
+    pub model_display: String,
+    pub input_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_creation_tokens: u64,
+    pub output_tokens: u64,
+    pub total_tokens: u64,
+    pub context_usage_ratio: Option<f64>,
+    pub estimated_cost_usd: f64,
+    pub pricing_matched: bool,
+}
+
+/// Qoder 会话详情响应（逐次调用时间线，零对话文本）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QoderSessionDetailResponse {
+    pub session_id: String,
+    pub short_id: String,
+    pub project_name: String,
+    pub project_path: String,
+    pub primary_model: String,
+    pub started_at_ms: i64,
+    pub last_activity_ms: i64,
+    pub log_size_bytes: u64,
+    pub metrics: UsageMetrics,
+    pub pricing_matched: bool,
+    pub events: Vec<QoderSessionCallEvent>,
 }

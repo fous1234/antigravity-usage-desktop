@@ -31,8 +31,13 @@ interface Props {
   quotaCalibration: QuotaCalibrationSuggestion | null;
   onLanguagePreview: (lang: AppLanguage) => void;
   onThemePreview: (theme: string) => void;
-  onSaved: (res: SettingsResponse, resyncNeeded: boolean) => void;
+  onSaved: (
+    res: SettingsResponse,
+    resyncNeeded: boolean,
+    qoderResyncNeeded?: boolean,
+  ) => void;
   onForceRebuild: () => void;
+  onForceRebuildQoder: () => void;
   appVersion: string;
   updateChecking: boolean;
   updateInstalling: boolean;
@@ -49,6 +54,7 @@ export function SettingsTab({
   onThemePreview,
   onSaved,
   onForceRebuild,
+  onForceRebuildQoder,
   appVersion,
   updateChecking,
   updateInstalling,
@@ -81,18 +87,37 @@ export function SettingsTab({
     }
   };
 
+  const handleBrowseQoder = async () => {
+    const selected = await open({
+      directory: true,
+      multiple: false,
+      title: t("qoderSettingsBrowseTitle"),
+    });
+    if (typeof selected === "string" && selected.trim()) {
+      setDraft({ ...draft, qoderDataDir: selected.trim() });
+    }
+  };
+
   const handleSave = async () => {
     setSaving(true);
     setTip(null);
     try {
       const oldDir = settingsRes.settings.customDataDir ?? "";
       const newDir = draft.customDataDir?.trim() || "";
+      const oldQoderDir = settingsRes.settings.qoderDataDir ?? "";
+      const newQoderDir = draft.qoderDataDir?.trim() || "";
+      const oldQoderEnabled = settingsRes.settings.qoderEnabled;
       const res = await api.saveSettings({
         ...draft,
         customDataDir: newDir ? newDir : null,
+        qoderDataDir: newQoderDir ? newQoderDir : null,
       });
       setTip(t("tipSaved"));
-      onSaved(res, oldDir !== newDir);
+      onSaved(
+        res,
+        oldDir !== newDir,
+        oldQoderDir !== newQoderDir || oldQoderEnabled !== draft.qoderEnabled,
+      );
     } catch (e) {
       setTip(t("tipSaveFailed", { err: String(e) }));
     } finally {
@@ -229,6 +254,86 @@ export function SettingsTab({
               ? t("statusMetaReady")
               : t("statusMetaFallback")}
           </span>
+        </div>
+      </div>
+
+      {/* Qoder 本地数据源配置 */}
+      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+              {t("qoderSettingsTitle")}
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              {t("qoderSettingsDesc")}
+            </p>
+          </div>
+          <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-200 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={draft.qoderEnabled}
+              onChange={(e) =>
+                setDraft({ ...draft, qoderEnabled: e.target.checked })
+              }
+              className="w-4 h-4 accent-indigo-600 rounded"
+            />
+            <span>{t("qoderSettingsEnable")}</span>
+          </label>
+        </div>
+
+        <p className="text-xs text-slate-500 dark:text-slate-400">
+          {t("qoderSettingsDefaultDir", { path: settingsRes.defaultQoderDataDir })}
+        </p>
+
+        <div className="flex flex-wrap gap-2">
+          <input
+            type="text"
+            value={draft.qoderDataDir ?? ""}
+            onChange={(e) =>
+              setDraft({ ...draft, qoderDataDir: e.target.value })
+            }
+            placeholder={t("dataDirPlaceholder", {
+              path: settingsRes.defaultQoderDataDir,
+            })}
+            className="flex-1 min-w-64 px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-mono"
+          />
+          <button
+            type="button"
+            onClick={handleBrowseQoder}
+            className="px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1.5 cursor-pointer"
+          >
+            <FolderOpen className="w-4 h-4" />
+            {t("btnSelectDir")}
+          </button>
+          <button
+            type="button"
+            onClick={() => setDraft({ ...draft, qoderDataDir: null })}
+            className="px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1.5 cursor-pointer"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            {t("btnResetDefault")}
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
+          <span className="flex items-center gap-1.5">
+            {settingsRes.qoderDirValid ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+            ) : (
+              <XCircle className="w-4 h-4 text-amber-500" />
+            )}
+            {settingsRes.qoderDirValid
+              ? t("qoderSettingsDirValid")
+              : t("qoderSettingsDirMissing")}
+          </span>
+          <button
+            type="button"
+            onClick={onForceRebuildQoder}
+            className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1.5 cursor-pointer"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            {t("qoderSettingsRebuild")}
+          </button>
         </div>
       </div>
 

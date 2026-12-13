@@ -10,6 +10,14 @@ pub fn default_antigravity_data_dir() -> PathBuf {
         .join("antigravity")
 }
 
+/// 获取跨平台默认 Qoder 数据目录（~/.qoder/projects）
+pub fn default_qoder_data_dir() -> PathBuf {
+    dirs::home_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(".qoder")
+        .join("projects")
+}
+
 /// 内置静态模型单价表（USD / 百万 Token，仅作参考估算，用户可在设置页覆盖）
 pub fn default_model_pricing() -> Vec<ModelPricing> {
     vec![
@@ -56,6 +64,8 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             custom_data_dir: None,
+            qoder_data_dir: None,
+            qoder_enabled: true,
             theme: "system".to_string(),
             language: "zh-CN".to_string(),
             show_estimated_cost: true,
@@ -132,6 +142,17 @@ pub fn resolve_effective_data_dir(settings: &AppSettings) -> PathBuf {
     default_antigravity_data_dir()
 }
 
+/// 解析当前实际生效的 Qoder 数据目录
+pub fn resolve_effective_qoder_data_dir(settings: &AppSettings) -> PathBuf {
+    if let Some(custom) = &settings.qoder_data_dir {
+        let trimmed = custom.trim();
+        if !trimmed.is_empty() {
+            return PathBuf::from(trimmed);
+        }
+    }
+    default_qoder_data_dir()
+}
+
 /// 组装前端展示用的设置与路径状态响应
 pub fn build_settings_response(settings: AppSettings) -> SettingsResponse {
     let default_dir = default_antigravity_data_dir();
@@ -139,11 +160,18 @@ pub fn build_settings_response(settings: AppSettings) -> SettingsResponse {
     let data_dir_valid = effective_dir.join("brain").is_dir();
     let has_metadata_db = effective_dir.join("conversation_summaries.db").is_file();
 
+    let default_qoder_dir = default_qoder_data_dir();
+    let effective_qoder_dir = resolve_effective_qoder_data_dir(&settings);
+    let qoder_dir_valid = effective_qoder_dir.is_dir();
+
     SettingsResponse {
         settings,
         default_data_dir: default_dir.to_string_lossy().to_string(),
         effective_data_dir: effective_dir.to_string_lossy().to_string(),
         data_dir_valid,
         has_metadata_db,
+        default_qoder_data_dir: default_qoder_dir.to_string_lossy().to_string(),
+        effective_qoder_data_dir: effective_qoder_dir.to_string_lossy().to_string(),
+        qoder_dir_valid,
     }
 }
