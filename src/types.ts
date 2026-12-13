@@ -55,6 +55,7 @@ export interface AppSettings {
   autoWatchEnabled: boolean;
   launchAtLogin: boolean;
   startMinimized: boolean;
+  autoCheckUpdates: boolean;
   budget: BudgetSettings;
   modelPricing: ModelPricing[];
 }

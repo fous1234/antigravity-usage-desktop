@@ -84,6 +84,9 @@ pub struct AppSettings {
     /// 开机自启时是否静默最小化到系统托盘（默认开启）
     #[serde(default = "default_true")]
     pub start_minimized: bool,
+    /// 启动应用时是否自动静默检查新版本（仅访问自有 GitHub Releases latest.json，默认开启）
+    #[serde(default = "default_true")]
+    pub auto_check_updates: bool,
     /// 本地预算软上限配置
     #[serde(default)]
     pub budget: BudgetSettings,

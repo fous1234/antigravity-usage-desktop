@@ -1,8 +1,11 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { save } from "@tauri-apps/plugin-dialog";
+import { check, Update } from "@tauri-apps/plugin-updater";
+import { relaunch } from "@tauri-apps/plugin-process";
 import {
   AlertTriangle,
+  ArrowUpCircle,
   BarChart3,
   Cpu,
   Download,
@@ -89,6 +92,15 @@ function AppShell({
   const [exportNotice, setExportNotice] = useState<string | null>(null);
   const [drawerSessionId, setDrawerSessionId] = useState<string | null>(null);
 
+  // 软件自动更新状态（仅向本仓库 GitHub Releases 拉取带签名的 latest.json）
+  const [pendingUpdate, setPendingUpdate] = useState<Update | null>(null);
+  const [updateChecking, setUpdateChecking] = useState(false);
+  const [updateInstalling, setUpdateInstalling] = useState(false);
+  const [updateProgress, setUpdateProgress] = useState<number | null>(null);
+  const [updateStatusMsg, setUpdateStatusMsg] = useState<string | null>(null);
+  const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false);
+  const startupUpdateCheckedRef = useRef(false);
+
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -114,6 +126,79 @@ function AppShell({
     mq.addEventListener("change", apply);
     return () => mq.removeEventListener("change", apply);
   }, [settingsRes?.settings.theme]);
+
+  const handleCheckUpdate = useCallback(
+    async (silent: boolean) => {
+      setUpdateChecking(true);
+      if (!silent) setUpdateStatusMsg(null);
+      try {
+        const found = await check();
+        if (found) {
+          setPendingUpdate(found);
+          setUpdateBannerDismissed(false);
+          setUpdateStatusMsg(
+            t("updateAvailableBanner", { version: found.version }),
+          );
+        } else if (!silent) {
+          setUpdateStatusMsg(t("updateUpToDate"));
+        }
+      } catch (e) {
+        if (!silent) {
+          setUpdateStatusMsg(t("updateCheckFailed", { err: String(e) }));
+        }
+      } finally {
+        setUpdateChecking(false);
+      }
+    },
+    [t],
+  );
+
+  const handleInstallUpdate = useCallback(async () => {
+    if (!pendingUpdate || updateInstalling) return;
+    setUpdateInstalling(true);
+    setUpdateProgress(0);
+    setUpdateStatusMsg(t("updateDownloading", { pct: 0 }));
+    try {
+      let downloaded = 0;
+      let total = 0;
+      await pendingUpdate.downloadAndInstall((event) => {
+        if (event.event === "Started") {
+          total = event.data.contentLength ?? 0;
+        } else if (event.event === "Progress") {
+          downloaded += event.data.chunkLength;
+          if (total > 0) {
+            const pct = Math.min(100, Math.round((downloaded / total) * 100));
+            setUpdateProgress(pct);
+            setUpdateStatusMsg(t("updateDownloading", { pct }));
+          }
+        } else if (event.event === "Finished") {
+          setUpdateProgress(100);
+          setUpdateStatusMsg(t("updateInstalling"));
+        }
+      });
+      await relaunch();
+    } catch (e) {
+      setUpdateStatusMsg(t("updateInstallFailed", { err: String(e) }));
+      setUpdateInstalling(false);
+      setUpdateProgress(null);
+    }
+  }, [pendingUpdate, updateInstalling, t]);
+
+  // 启动后延迟 3 秒静默检查更新（仅当用户开启 autoCheckUpdates 时执行，离线自动静默跳过）
+  useEffect(() => {
+    if (
+      !settingsRes ||
+      startupUpdateCheckedRef.current ||
+      !settingsRes.settings.autoCheckUpdates
+    ) {
+      return;
+    }
+    startupUpdateCheckedRef.current = true;
+    const timer = window.setTimeout(() => {
+      void handleCheckUpdate(true);
+    }, 3000);
+    return () => window.clearTimeout(timer);
+  }, [settingsRes, handleCheckUpdate]);
 
   const fetchAllViews = useCallback(async () => {
     const { start, end } = getRange();
@@ -420,6 +505,40 @@ function AppShell({
             </div>
           )}
 
+          {pendingUpdate && !updateBannerDismissed && (
+            <div className="mb-4 rounded-xl border border-indigo-200 dark:border-indigo-900/60 bg-indigo-50 dark:bg-indigo-950/40 px-4 py-3 text-xs text-indigo-800 dark:text-indigo-200 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <ArrowUpCircle className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                <span className="truncate">
+                  {updateInstalling
+                    ? updateProgress !== null && updateProgress < 100
+                      ? t("updateDownloading", { pct: updateProgress })
+                      : t("updateInstalling")
+                    : t("updateAvailableBanner", {
+                        version: pendingUpdate.version,
+                      })}
+                </span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  disabled={updateInstalling}
+                  onClick={handleInstallUpdate}
+                  className="px-2.5 py-1 rounded-md bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50 font-medium cursor-pointer"
+                >
+                  {t("btnInstallUpdate")}
+                </button>
+                {!updateInstalling && (
+                  <button
+                    onClick={() => setUpdateBannerDismissed(true)}
+                    className="underline cursor-pointer"
+                  >
+                    {t("close")}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
           {exportNotice && (
             <div className="mb-4 rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50 dark:bg-emerald-950/40 px-4 py-2.5 text-xs text-emerald-700 dark:text-emerald-300 flex items-center justify-between gap-2">
               <span className="truncate">{exportNotice}</span>
@@ -534,6 +653,13 @@ function AppShell({
                 }
               }}
               onForceRebuild={() => runSync(true)}
+              appVersion="0.3.0"
+              updateChecking={updateChecking}
+              updateInstalling={updateInstalling}
+              updateAvailableVersion={pendingUpdate?.version ?? null}
+              updateStatusMsg={updateStatusMsg}
+              onCheckUpdate={() => handleCheckUpdate(false)}
+              onInstallUpdate={handleInstallUpdate}
             />
           )}
         </div>
