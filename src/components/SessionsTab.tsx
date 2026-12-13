@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Bot,
   ChevronDown,
   ChevronRight,
   FileSearch,
   MessageSquare,
+  RotateCcw,
   Search,
 } from "lucide-react";
 import {
@@ -37,6 +38,60 @@ export function SessionsTab({
 }: Props) {
   const { t } = useI18n();
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [projectFilter, setProjectFilter] = useState<string>("");
+  const [modelFilter, setModelFilter] = useState<string>("");
+  const [pageSize, setPageSize] = useState<number>(20);
+  const [page, setPage] = useState<number>(1);
+
+  const projectOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of sessions) {
+      if (s.projectName) set.add(s.projectName);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [sessions]);
+
+  const modelOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of sessions) {
+      for (const m of s.models) {
+        if (m) set.add(m);
+      }
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [sessions]);
+
+  const filteredSessions = useMemo(() => {
+    return sessions.filter((s) => {
+      if (projectFilter && s.projectName !== projectFilter) return false;
+      if (modelFilter && !s.models.includes(modelFilter)) return false;
+      return true;
+    });
+  }, [sessions, projectFilter, modelFilter]);
+
+  const filteredTotals = useMemo(() => {
+    let totalTokens = 0;
+    let totalCost = 0;
+    for (const s of filteredSessions) {
+      totalTokens += s.totalMetrics.totalTokens;
+      totalCost += s.totalMetrics.estimatedCostUsd;
+    }
+    return { totalTokens, totalCost };
+  }, [filteredSessions]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredSessions.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+
+  useEffect(() => {
+    setPage(1);
+  }, [search, projectFilter, modelFilter, sortBy, pageSize, sessions.length]);
+
+  const pagedSessions = useMemo(() => {
+    const startIdx = (safePage - 1) * pageSize;
+    return filteredSessions.slice(startIdx, startIdx + pageSize);
+  }, [filteredSessions, safePage, pageSize]);
+
+  const hasActiveFilter = Boolean(search || projectFilter || modelFilter);
 
   const toggle = (id: string) => {
     setExpanded((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -44,51 +99,117 @@ export function SessionsTab({
 
   return (
     <div className="space-y-4">
-      {/* 搜索与排序工具栏 */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="relative flex-1 min-w-60 max-w-md">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => onSearchChange(e.target.value)}
-            placeholder={t("sessionsSearchPlaceholder")}
-            className="w-full pl-9 pr-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
-          />
+      {/* 搜索、项目/模型多维筛选与排序工具栏 */}
+      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 space-y-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="relative flex-1 min-w-52 max-w-sm">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => onSearchChange(e.target.value)}
+              placeholder={t("sessionsSearchPlaceholder")}
+              className="w-full pl-9 pr-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
+            />
+          </div>
+
+          <select
+            value={projectFilter}
+            onChange={(e) => setProjectFilter(e.target.value)}
+            className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 max-w-44"
+          >
+            <option value="">{t("sessionsFilterAllProjects")}</option>
+            {projectOptions.map((p) => (
+              <option key={p} value={p}>
+                {p}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={modelFilter}
+            onChange={(e) => setModelFilter(e.target.value)}
+            className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 max-w-48"
+          >
+            <option value="">{t("sessionsFilterAllModels")}</option>
+            {modelOptions.map((m) => (
+              <option key={m} value={m}>
+                {m}
+              </option>
+            ))}
+          </select>
+
+          {hasActiveFilter && (
+            <button
+              onClick={() => {
+                onSearchChange("");
+                setProjectFilter("");
+                setModelFilter("");
+              }}
+              className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1 cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              {t("sessionsResetFilter")}
+            </button>
+          )}
+
+          <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 bg-slate-50 dark:bg-slate-800/60 ml-auto">
+            <button
+              onClick={() => onSortByChange("time")}
+              className={`px-3 py-1 text-xs rounded-md transition cursor-pointer ${
+                sortBy === "time"
+                  ? "bg-indigo-600 text-white font-medium"
+                  : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
+              }`}
+            >
+              {t("sortByTime")}
+            </button>
+            <button
+              onClick={() => onSortByChange("tokens")}
+              className={`px-3 py-1 text-xs rounded-md transition cursor-pointer ${
+                sortBy === "tokens"
+                  ? "bg-indigo-600 text-white font-medium"
+                  : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
+              }`}
+            >
+              {t("sortByTokens")}
+            </button>
+          </div>
         </div>
 
-        <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 bg-white dark:bg-slate-900">
-          <button
-            onClick={() => onSortByChange("time")}
-            className={`px-3 py-1.5 text-xs rounded-md transition cursor-pointer ${
-              sortBy === "time"
-                ? "bg-indigo-600 text-white font-medium"
-                : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
-            }`}
-          >
-            {t("sortByTime")}
-          </button>
-          <button
-            onClick={() => onSortByChange("tokens")}
-            className={`px-3 py-1.5 text-xs rounded-md transition cursor-pointer ${
-              sortBy === "tokens"
-                ? "bg-indigo-600 text-white font-medium"
-                : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
-            }`}
-          >
-            {t("sortByTokens")}
-          </button>
+        {/* 筛选结果摘要条 */}
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400 pt-1 border-t border-slate-100 dark:border-slate-800">
+          <div className="tabular-nums">
+            {t("sessionsFilterSummary", {
+              count: formatExact(filteredSessions.length),
+              tokens: formatTokens(filteredTotals.totalTokens),
+            })}
+            {showEstimatedCost && ` · ${formatUsd(filteredTotals.totalCost)}`}
+          </div>
+          <div className="flex items-center gap-2">
+            <select
+              value={pageSize}
+              onChange={(e) => setPageSize(Number(e.target.value))}
+              className="px-2 py-1 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300"
+            >
+              {[20, 50, 100].map((size) => (
+                <option key={size} value={size}>
+                  {t("paginationPerPage", { size })}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
       </div>
 
       {/* 会话列表 */}
-      {sessions.length === 0 ? (
+      {filteredSessions.length === 0 ? (
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-10 text-center text-slate-500">
           {t("sessionsEmpty")}
         </div>
       ) : (
         <div className="space-y-2.5">
-          {sessions.map((s) => {
+          {pagedSessions.map((s) => {
             const hasChildren = s.children.length > 0;
             const isOpen = !!expanded[s.conversationId];
 
@@ -290,6 +411,34 @@ export function SessionsTab({
               </div>
             );
           })}
+
+          {totalPages > 1 && (
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 text-xs text-slate-500 dark:text-slate-400">
+              <span className="tabular-nums">
+                {t("paginationPageInfo", {
+                  page: safePage,
+                  totalPages,
+                  total: formatExact(filteredSessions.length),
+                })}
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  disabled={safePage <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  className="px-3 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 disabled:opacity-40 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer disabled:cursor-not-allowed"
+                >
+                  {t("paginationPrev")}
+                </button>
+                <button
+                  disabled={safePage >= totalPages}
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  className="px-3 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 disabled:opacity-40 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer disabled:cursor-not-allowed"
+                >
+                  {t("paginationNext")}
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>

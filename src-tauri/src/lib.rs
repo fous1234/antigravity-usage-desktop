@@ -9,9 +9,9 @@ use crate::budget_export::{
     export_report_to_path,
 };
 use crate::models::{
-    AppSettings, BudgetStatusResponse, ExportResult, ModelUsage, OverviewResponse,
-    ProjectDetailResponse, ProjectUsage, SessionDetailResponse, SessionRow, SettingsResponse,
-    SyncSummary,
+    AppSettings, BillingSummaryResponse, BudgetStatusResponse, ExportResult, ModelUsage,
+    OverviewResponse, ProjectDetailResponse, ProjectUsage, SessionDetailResponse, SessionRow,
+    SettingsResponse, SyncSummary,
 };
 use crate::service::{validate_session_log_path, UsageService};
 use crate::settings::{
@@ -310,6 +310,28 @@ fn get_overview(
 }
 
 #[tauri::command]
+fn get_billing_breakdown(
+    state: State<AppState>,
+    start_date: Option<String>,
+    end_date: Option<String>,
+    period: Option<String>,
+) -> Result<BillingSummaryResponse, String> {
+    let pricing = {
+        let cfg = state
+            .settings
+            .lock()
+            .map_err(|_| "读取设置锁失败".to_string())?;
+        cfg.model_pricing.clone()
+    };
+    state.service.get_billing_breakdown(
+        start_date.as_deref(),
+        end_date.as_deref(),
+        period.as_deref().unwrap_or("day"),
+        &pricing,
+    )
+}
+
+#[tauri::command]
 fn get_project_breakdown(
     state: State<AppState>,
     start_date: Option<String>,
@@ -586,6 +608,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             scan_and_sync,
             get_overview,
+            get_billing_breakdown,
             get_project_breakdown,
             get_project_detail,
             get_model_breakdown,

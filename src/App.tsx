@@ -7,6 +7,7 @@ import {
   AlertTriangle,
   ArrowUpCircle,
   BarChart3,
+  CalendarDays,
   Cpu,
   Download,
   FolderGit2,
@@ -18,6 +19,8 @@ import {
 import {
   api,
   AppLanguage,
+  BillingPeriod,
+  BillingSummaryResponse,
   BudgetPeriodStatus,
   BudgetStatusResponse,
   computePresetRange,
@@ -36,13 +39,14 @@ import {
 } from "./types";
 import { I18nProvider, normalizeLanguage, useI18n } from "./i18n";
 import { OverviewTab } from "./components/OverviewTab";
+import { BillingTab } from "./components/BillingTab";
 import { ProjectsTab } from "./components/ProjectsTab";
 import { ModelsTab } from "./components/ModelsTab";
 import { SessionsTab } from "./components/SessionsTab";
 import { SessionDetailDrawer } from "./components/SessionDetailDrawer";
 import { SettingsTab } from "./components/SettingsTab";
 
-type TabId = "overview" | "projects" | "models" | "sessions" | "settings";
+type TabId = "overview" | "billing" | "projects" | "models" | "sessions" | "settings";
 
 export default function App() {
   const [settingsRes, setSettingsRes] = useState<SettingsResponse | null>(null);
@@ -77,11 +81,13 @@ function AppShell({
   const [customStart, setCustomStart] = useState<string>("");
   const [customEnd, setCustomEnd] = useState<string>("");
   const [granularity, setGranularity] = useState<Granularity>("day");
+  const [billingPeriod, setBillingPeriod] = useState<BillingPeriod>("day");
   const [sessionSearch, setSessionSearch] = useState("");
   const [sessionSort, setSessionSort] = useState<"time" | "tokens">("time");
 
   const [syncInfo, setSyncInfo] = useState<SyncSummary | null>(null);
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
+  const [billing, setBilling] = useState<BillingSummaryResponse | null>(null);
   const [projects, setProjects] = useState<ProjectUsage[]>([]);
   const [models, setModels] = useState<ModelUsage[]>([]);
   const [sessions, setSessions] = useState<SessionRow[]>([]);
@@ -200,17 +206,26 @@ function AppShell({
     return () => window.clearTimeout(timer);
   }, [settingsRes, handleCheckUpdate]);
 
+  const isCustomRangeInvalid =
+    preset === "custom" &&
+    Boolean(customStart && customEnd && customStart > customEnd);
+
   const fetchAllViews = useCallback(async () => {
+    if (isCustomRangeInvalid) {
+      return;
+    }
     const { start, end } = getRange();
     try {
-      const [ov, pr, mo, se, bg] = await Promise.all([
+      const [ov, bi, pr, mo, se, bg] = await Promise.all([
         api.getOverview(start, end, granularity),
+        api.getBillingBreakdown(start, end, billingPeriod),
         api.getProjectBreakdown(start, end),
         api.getModelBreakdown(start, end),
         api.getSessions(start, end, sessionSearch || null, sessionSort),
         api.getBudgetStatus(),
       ]);
       setOverview(ov);
+      setBilling(bi);
       setProjects(pr);
       setModels(mo);
       setSessions(se);
@@ -219,7 +234,15 @@ function AppShell({
     } catch (e) {
       setError(t("errReadStats", { err: String(e) }));
     }
-  }, [getRange, granularity, sessionSearch, sessionSort, t]);
+  }, [
+    isCustomRangeInvalid,
+    getRange,
+    granularity,
+    billingPeriod,
+    sessionSearch,
+    sessionSort,
+    t,
+  ]);
 
   const handleExport = async (format: ExportFormat) => {
     setExportMenuOpen(false);
@@ -314,6 +337,7 @@ function AppShell({
 
   const navItems: { id: TabId; label: string; icon: typeof BarChart3 }[] = [
     { id: "overview", label: t("navOverview"), icon: BarChart3 },
+    { id: "billing", label: t("navBilling"), icon: CalendarDays },
     { id: "projects", label: t("navProjects"), icon: FolderGit2 },
     { id: "models", label: t("navModels"), icon: Cpu },
     { id: "sessions", label: t("navSessions"), icon: ListTree },
@@ -407,6 +431,7 @@ function AppShell({
                     [
                       ["today", t("presetToday")],
                       ["7d", t("preset7d")],
+                      ["14d", t("preset14d")],
                       ["30d", t("preset30d")],
                       ["all", t("presetAll")],
                       ["custom", t("presetCustom")],
@@ -441,6 +466,16 @@ function AppShell({
                       onChange={(e) => setCustomEnd(e.target.value)}
                       className="px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
                     />
+                    <button
+                      onClick={() => {
+                        setCustomStart("");
+                        setCustomEnd("");
+                        setPreset("30d");
+                      }}
+                      className="px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
+                    >
+                      {t("dateRangeReset")}
+                    </button>
                   </div>
                 )}
 
@@ -499,6 +534,25 @@ function AppShell({
 
         {/* 内容滚动区 */}
         <div className="flex-1 p-6 overflow-y-auto">
+          {isCustomRangeInvalid && (
+            <div className="mb-4 rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/40 px-4 py-3 text-xs text-amber-800 dark:text-amber-200 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>{t("dateRangeInvalid")}</span>
+              </div>
+              <button
+                onClick={() => {
+                  setCustomStart("");
+                  setCustomEnd("");
+                  setPreset("30d");
+                }}
+                className="underline font-medium cursor-pointer shrink-0"
+              >
+                {t("dateRangeReset")}
+              </button>
+            </div>
+          )}
+
           {error && (
             <div className="mb-4 rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/40 px-4 py-3 text-xs text-rose-700 dark:text-rose-300">
               {error}
@@ -607,6 +661,14 @@ function AppShell({
               data={overview}
               granularity={granularity}
               onGranularityChange={setGranularity}
+              showEstimatedCost={showEstimatedCost}
+            />
+          )}
+          {tab === "billing" && (
+            <BillingTab
+              data={billing}
+              period={billingPeriod}
+              onPeriodChange={setBillingPeriod}
               showEstimatedCost={showEstimatedCost}
             />
           )}

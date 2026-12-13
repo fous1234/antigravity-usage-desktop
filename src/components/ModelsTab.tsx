@@ -1,4 +1,5 @@
-import { AlertCircle, Cpu } from "lucide-react";
+import { useMemo, useState } from "react";
+import { AlertCircle, ArrowDown, ArrowUp, ArrowUpDown, Cpu } from "lucide-react";
 import {
   formatExact,
   formatPercent,
@@ -8,6 +9,13 @@ import {
 } from "../types";
 import { useI18n } from "../i18n";
 
+type ModelSortKey =
+  | "model"
+  | "calls"
+  | "totalTokens"
+  | "cacheHitRate"
+  | "cost";
+
 interface Props {
   models: ModelUsage[];
   showEstimatedCost: boolean;
@@ -16,6 +24,43 @@ interface Props {
 
 export function ModelsTab({ models, showEstimatedCost, onGoSettings }: Props) {
   const { t } = useI18n();
+  const [sortKey, setSortKey] = useState<ModelSortKey>("totalTokens");
+  const [sortAsc, setSortAsc] = useState(false);
+
+  const handleSort = (key: ModelSortKey) => {
+    if (sortKey === key) {
+      setSortAsc(!sortAsc);
+    } else {
+      setSortKey(key);
+      setSortAsc(key === "model");
+    }
+  };
+
+  const sortedModels = useMemo(() => {
+    const list = [...models];
+    list.sort((a, b) => {
+      let cmp = 0;
+      switch (sortKey) {
+        case "model":
+          cmp = a.model.localeCompare(b.model);
+          break;
+        case "calls":
+          cmp = a.metrics.calls - b.metrics.calls;
+          break;
+        case "cacheHitRate":
+          cmp = a.metrics.cacheHitRate - b.metrics.cacheHitRate;
+          break;
+        case "cost":
+          cmp = a.metrics.estimatedCostUsd - b.metrics.estimatedCostUsd;
+          break;
+        default:
+          cmp = a.metrics.totalTokens - b.metrics.totalTokens;
+          break;
+      }
+      return sortAsc ? cmp : -cmp;
+    });
+    return list;
+  }, [models, sortKey, sortAsc]);
 
   if (models.length === 0) {
     return (
@@ -56,21 +101,47 @@ export function ModelsTab({ models, showEstimatedCost, onGoSettings }: Props) {
           <table className="w-full text-sm text-left">
             <thead className="text-xs text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800">
               <tr>
-                <th className="py-3 px-4 font-medium">{t("colModelId")}</th>
-                <th className="py-3 px-3 font-medium text-right">{t("colCalls")}</th>
-                <th className="py-3 px-3 font-medium text-right">{t("colTotalTokens")}</th>
+                <ModelSortableTh
+                  label={t("colModelId")}
+                  active={sortKey === "model"}
+                  asc={sortAsc}
+                  align="left"
+                  onClick={() => handleSort("model")}
+                />
+                <ModelSortableTh
+                  label={t("colCalls")}
+                  active={sortKey === "calls"}
+                  asc={sortAsc}
+                  onClick={() => handleSort("calls")}
+                />
+                <ModelSortableTh
+                  label={t("colTotalTokens")}
+                  active={sortKey === "totalTokens"}
+                  asc={sortAsc}
+                  onClick={() => handleSort("totalTokens")}
+                />
                 <th className="py-3 px-3 font-medium text-right">{t("colShare")}</th>
                 <th className="py-3 px-3 font-medium text-right">{t("colNewInput")}</th>
                 <th className="py-3 px-3 font-medium text-right">{t("colCacheRead")}</th>
                 <th className="py-3 px-3 font-medium text-right">{t("colOutput")}</th>
-                <th className="py-3 px-3 font-medium text-right">{t("colCacheHitRate")}</th>
+                <ModelSortableTh
+                  label={t("colCacheHitRate")}
+                  active={sortKey === "cacheHitRate"}
+                  asc={sortAsc}
+                  onClick={() => handleSort("cacheHitRate")}
+                />
                 {showEstimatedCost && (
-                  <th className="py-3 px-4 font-medium text-right">{t("colEstCost")}</th>
+                  <ModelSortableTh
+                    label={t("colEstCost")}
+                    active={sortKey === "cost"}
+                    asc={sortAsc}
+                    onClick={() => handleSort("cost")}
+                  />
                 )}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-              {models.map((m) => {
+              {sortedModels.map((m) => {
                 const ratio = grandTotal > 0 ? m.metrics.totalTokens / grandTotal : 0;
                 return (
                   <tr
@@ -132,5 +203,43 @@ export function ModelsTab({ models, showEstimatedCost, onGoSettings }: Props) {
         </div>
       </div>
     </div>
+  );
+}
+
+function ModelSortableTh({
+  label,
+  active,
+  asc,
+  align = "right",
+  onClick,
+}: {
+  label: string;
+  active: boolean;
+  asc: boolean;
+  align?: "left" | "right";
+  onClick: () => void;
+}) {
+  return (
+    <th
+      onClick={onClick}
+      className={`py-3 ${align === "left" ? "px-4 text-left" : "px-3 text-right"} font-medium cursor-pointer select-none hover:text-slate-900 dark:hover:text-white transition`}
+    >
+      <span
+        className={`inline-flex items-center gap-1 ${
+          align === "left" ? "" : "justify-end"
+        }`}
+      >
+        {label}
+        {active ? (
+          asc ? (
+            <ArrowUp className="w-3 h-3 text-indigo-500" />
+          ) : (
+            <ArrowDown className="w-3 h-3 text-indigo-500" />
+          )
+        ) : (
+          <ArrowUpDown className="w-3 h-3 opacity-35" />
+        )}
+      </span>
+    </th>
   );
 }

@@ -1,7 +1,7 @@
 use crate::models::{
-    ModelPricing, ModelUsage, OverviewResponse, ProjectDetailResponse, ProjectUsage,
-    SessionChildRow, SessionDetailResponse, SessionRow, SessionTurnDetail, SyncSummary, TrendPoint,
-    UsageMetrics,
+    BillingPeriodRow, BillingSummaryResponse, ModelPricing, ModelUsage, OverviewResponse,
+    ProjectDetailResponse, ProjectUsage, SessionChildRow, SessionDetailResponse, SessionRow,
+    SessionTurnDetail, SyncSummary, TrendPoint, UsageMetrics,
 };
 use crate::settings::estimate_cost_usd;
 use chrono::{DateTime, Datelike, FixedOffset, Local, NaiveDate, TimeZone, Utc};
@@ -513,6 +513,152 @@ impl UsageService {
             session_count: root_sessions.len() as u64,
             active_days: active_days.len() as u64,
             trend: buckets.into_values().collect(),
+        })
+    }
+
+    /// 按日或按月聚合独立账单明细（含周期均值、峰值标记与相邻周期环比变化率）
+    pub fn get_billing_breakdown(
+        &self,
+        start_date: Option<&str>,
+        end_date: Option<&str>,
+        period: &str,
+        pricing: &[ModelPricing],
+    ) -> Result<BillingSummaryResponse, String> {
+        let normalized_period = if period == "month" { "month" } else { "day" };
+        let conn = self.open_cache_db()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT COALESCE(m.root_conversation_id, e.conversation_id),
+                        e.local_date, e.local_month, e.model,
+                        e.input_tokens, e.cache_read_tokens, e.output_tokens, e.tool_calls_count
+                 FROM usage_events e
+                 LEFT JOIN session_meta m ON e.conversation_id = m.conversation_id
+                 WHERE (?1 IS NULL OR e.local_date >= ?1)
+                   AND (?2 IS NULL OR e.local_date <= ?2)",
+            )
+            .map_err(|e| format!("查询账单明细失败: {e}"))?;
+
+        let rows = stmt
+            .query_map(params![start_date, end_date], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, i64>(4)? as u64,
+                    r.get::<_, i64>(5)? as u64,
+                    r.get::<_, i64>(6)? as u64,
+                    r.get::<_, i64>(7)? as u64,
+                ))
+            })
+            .map_err(|e| format!("读取账单结果失败: {e}"))?;
+
+        let mut summary = UsageMetrics::default();
+        let mut buckets: BTreeMap<String, (HashSet<String>, UsageMetrics)> = BTreeMap::new();
+
+        for row in rows.flatten() {
+            let (root_id, local_date, local_month, model, inp, cache, out, tools) = row;
+            let (cost, _) = estimate_cost_usd(&model, inp, cache, out, pricing);
+
+            summary.calls += 1;
+            summary.input_tokens += inp;
+            summary.cache_read_tokens += cache;
+            summary.output_tokens += out;
+            summary.estimated_cost_usd += cost;
+            summary.tool_calls += tools;
+
+            let bucket_key = if normalized_period == "month" {
+                local_month
+            } else {
+                local_date
+            };
+            let entry = buckets
+                .entry(bucket_key)
+                .or_insert_with(|| (HashSet::new(), UsageMetrics::default()));
+            entry.0.insert(root_id);
+            entry.1.calls += 1;
+            entry.1.input_tokens += inp;
+            entry.1.cache_read_tokens += cache;
+            entry.1.output_tokens += out;
+            entry.1.estimated_cost_usd += cost;
+            entry.1.tool_calls += tools;
+        }
+
+        summary.finalize();
+
+        let mut ascending: Vec<BillingPeriodRow> = Vec::with_capacity(buckets.len());
+        let mut prev_tokens: Option<u64> = None;
+        let mut prev_cost: Option<f64> = None;
+        let mut peak_idx: Option<usize> = None;
+        let mut peak_tokens: u64 = 0;
+        let mut peak_cost_usd: f64 = 0.0;
+
+        for (bucket, (sessions, mut metrics)) in buckets {
+            metrics.finalize();
+            let token_delta_ratio = prev_tokens.and_then(|prev| {
+                if prev > 0 {
+                    Some((metrics.total_tokens as f64 - prev as f64) / prev as f64)
+                } else {
+                    None
+                }
+            });
+            let cost_delta_ratio = prev_cost.and_then(|prev| {
+                if prev > 0.0 {
+                    Some((metrics.estimated_cost_usd - prev) / prev)
+                } else {
+                    None
+                }
+            });
+
+            if peak_idx.is_none() || metrics.total_tokens >= peak_tokens {
+                peak_idx = Some(ascending.len());
+                peak_tokens = metrics.total_tokens;
+                peak_cost_usd = metrics.estimated_cost_usd;
+            }
+
+            prev_tokens = Some(metrics.total_tokens);
+            prev_cost = Some(metrics.estimated_cost_usd);
+
+            ascending.push(BillingPeriodRow {
+                bucket,
+                session_count: sessions.len() as u64,
+                metrics,
+                token_delta_ratio,
+                cost_delta_ratio,
+                is_peak: false,
+            });
+        }
+
+        let peak_bucket = peak_idx.map(|idx| {
+            ascending[idx].is_peak = true;
+            ascending[idx].bucket.clone()
+        });
+
+        let active_periods = ascending.len() as u64;
+        let avg_tokens_per_period = if active_periods > 0 {
+            summary.total_tokens / active_periods
+        } else {
+            0
+        };
+        let avg_cost_per_period = if active_periods > 0 {
+            summary.estimated_cost_usd / active_periods as f64
+        } else {
+            0.0
+        };
+
+        // 账单明细表默认按最新周期倒序展示
+        ascending.reverse();
+
+        Ok(BillingSummaryResponse {
+            period: normalized_period.to_string(),
+            summary,
+            active_periods,
+            avg_tokens_per_period,
+            avg_cost_per_period,
+            peak_bucket,
+            peak_tokens,
+            peak_cost_usd,
+            rows: ascending,
         })
     }
 
