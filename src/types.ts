@@ -11,6 +11,8 @@ export interface AppSettings {
   customDataDir: string | null;
   theme: "system" | "light" | "dark" | string;
   showEstimatedCost: boolean;
+  closeToTray: boolean;
+  autoWatchEnabled: boolean;
   modelPricing: ModelPricing[];
 }
 

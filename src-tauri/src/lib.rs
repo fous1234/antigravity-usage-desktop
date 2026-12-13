@@ -1,6 +1,7 @@
 pub mod models;
 pub mod service;
 pub mod settings;
+pub mod watcher;
 
 use crate::models::{
     AppSettings, ModelUsage, OverviewResponse, ProjectUsage, SessionRow, SettingsResponse,
@@ -11,26 +12,160 @@ use crate::settings::{
     build_settings_response, default_model_pricing, load_settings, resolve_effective_data_dir,
     save_settings as persist_settings,
 };
+use crate::watcher::DebouncedWatcher;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
-use tauri::{Manager, State};
+use std::time::Duration;
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
+
+/// 防抖延迟（合并模型流式写入期间的高频文件事件）
+const WATCH_DEBOUNCE_MS: u64 = 1500;
 
 /// 应用全局共享状态
 pub struct AppState {
     pub app_data_dir: PathBuf,
     pub service: UsageService,
     pub settings: Mutex<AppSettings>,
+    pub watcher: Mutex<Option<DebouncedWatcher>>,
+    pub sync_lock: Mutex<()>,
+    pub is_quitting: AtomicBool,
+}
+
+/// 显示并聚焦主窗口
+fn show_main_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+/// 执行一次带并发保护的增量扫描并向前端推送同步完成事件
+fn run_sync_and_emit(app: &AppHandle, force_rebuild: bool) -> Result<SyncSummary, String> {
+    let state = app.state::<AppState>();
+    let _sync_guard = state
+        .sync_lock
+        .lock()
+        .map_err(|_| "获取同步锁失败".to_string())?;
+    let data_dir = {
+        let cfg = state
+            .settings
+            .lock()
+            .map_err(|_| "读取设置锁失败".to_string())?;
+        resolve_effective_data_dir(&cfg)
+    };
+    let summary = state.service.sync(&data_dir, force_rebuild)?;
+    let _ = app.emit("usage-synced", &summary);
+    Ok(summary)
+}
+
+/// 根据当前设置启动、重启或停止后台文件实时监听器
+fn reload_watcher(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let (enabled, data_dir) = {
+        let Ok(cfg) = state.settings.lock() else {
+            return;
+        };
+        (cfg.auto_watch_enabled, resolve_effective_data_dir(&cfg))
+    };
+
+    // 先停止旧监听器
+    if let Ok(mut guard) = state.watcher.lock() {
+        *guard = None;
+    }
+
+    if !enabled || !data_dir.exists() {
+        return;
+    }
+
+    let app_handle = app.clone();
+    match DebouncedWatcher::start(data_dir, Duration::from_millis(WATCH_DEBOUNCE_MS), move || {
+        let _ = run_sync_and_emit(&app_handle, false);
+    }) {
+        Ok(new_watcher) => {
+            if let Ok(mut guard) = state.watcher.lock() {
+                *guard = Some(new_watcher);
+            }
+        }
+        Err(_) => {
+            // 目录暂不可监听时静默降级，用户仍可手动刷新
+        }
+    }
+}
+
+/// 初始化系统托盘图标与右键菜单
+fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
+    let show_item = MenuItem::with_id(app, "show", "打开主界面", true, None::<&str>)?;
+    let refresh_item = MenuItem::with_id(app, "refresh", "立即刷新", true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, "quit", "退出应用", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&show_item, &refresh_item, &quit_item])?;
+
+    let mut builder = TrayIconBuilder::with_id("main-tray")
+        .menu(&menu)
+        .tooltip("Antigravity Usage Desktop")
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "show" => show_main_window(app),
+            "refresh" => {
+                let handle = app.clone();
+                std::thread::spawn(move || {
+                    let _ = run_sync_and_emit(&handle, false);
+                });
+            }
+            "quit" => {
+                let state = app.state::<AppState>();
+                state.is_quitting.store(true, Ordering::SeqCst);
+                if let Ok(mut guard) = state.watcher.lock() {
+                    *guard = None;
+                }
+                app.exit(0);
+            }
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                show_main_window(tray.app_handle());
+            }
+        });
+
+    if let Some(icon) = app.default_window_icon().cloned() {
+        builder = builder.icon(icon);
+    }
+
+    builder.build(app)?;
+    Ok(())
 }
 
 #[tauri::command]
-fn scan_and_sync(state: State<AppState>, force_rebuild: Option<bool>) -> Result<SyncSummary, String> {
+fn scan_and_sync(
+    app: AppHandle,
+    state: State<AppState>,
+    force_rebuild: Option<bool>,
+) -> Result<SyncSummary, String> {
+    let _sync_guard = state
+        .sync_lock
+        .lock()
+        .map_err(|_| "获取同步锁失败".to_string())?;
     let data_dir = {
-        let cfg = state.settings.lock().map_err(|_| "读取设置锁失败".to_string())?;
+        let cfg = state
+            .settings
+            .lock()
+            .map_err(|_| "读取设置锁失败".to_string())?;
         resolve_effective_data_dir(&cfg)
     };
-    state
+    let summary = state
         .service
-        .sync(&data_dir, force_rebuild.unwrap_or(false))
+        .sync(&data_dir, force_rebuild.unwrap_or(false))?;
+    let _ = app.emit("usage-synced", &summary);
+    Ok(summary)
 }
 
 #[tauri::command]
@@ -41,7 +176,10 @@ fn get_overview(
     granularity: Option<String>,
 ) -> Result<OverviewResponse, String> {
     let pricing = {
-        let cfg = state.settings.lock().map_err(|_| "读取设置锁失败".to_string())?;
+        let cfg = state
+            .settings
+            .lock()
+            .map_err(|_| "读取设置锁失败".to_string())?;
         cfg.model_pricing.clone()
     };
     state.service.get_overview(
@@ -59,7 +197,10 @@ fn get_project_breakdown(
     end_date: Option<String>,
 ) -> Result<Vec<ProjectUsage>, String> {
     let pricing = {
-        let cfg = state.settings.lock().map_err(|_| "读取设置锁失败".to_string())?;
+        let cfg = state
+            .settings
+            .lock()
+            .map_err(|_| "读取设置锁失败".to_string())?;
         cfg.model_pricing.clone()
     };
     state
@@ -74,7 +215,10 @@ fn get_model_breakdown(
     end_date: Option<String>,
 ) -> Result<Vec<ModelUsage>, String> {
     let pricing = {
-        let cfg = state.settings.lock().map_err(|_| "读取设置锁失败".to_string())?;
+        let cfg = state
+            .settings
+            .lock()
+            .map_err(|_| "读取设置锁失败".to_string())?;
         cfg.model_pricing.clone()
     };
     state
@@ -91,7 +235,10 @@ fn get_sessions(
     sort_by: Option<String>,
 ) -> Result<Vec<SessionRow>, String> {
     let pricing = {
-        let cfg = state.settings.lock().map_err(|_| "读取设置锁失败".to_string())?;
+        let cfg = state
+            .settings
+            .lock()
+            .map_err(|_| "读取设置锁失败".to_string())?;
         cfg.model_pricing.clone()
     };
     state.service.get_sessions(
@@ -115,6 +262,7 @@ fn get_settings(state: State<AppState>) -> Result<SettingsResponse, String> {
 
 #[tauri::command]
 fn save_settings(
+    app: AppHandle,
     state: State<AppState>,
     mut new_settings: AppSettings,
 ) -> Result<SettingsResponse, String> {
@@ -122,9 +270,18 @@ fn save_settings(
         new_settings.model_pricing = default_model_pricing();
     }
     persist_settings(&state.app_data_dir, &new_settings)?;
-    {
-        let mut guard = state.settings.lock().map_err(|_| "更新设置锁失败".to_string())?;
+    let watcher_needs_reload = {
+        let mut guard = state
+            .settings
+            .lock()
+            .map_err(|_| "更新设置锁失败".to_string())?;
+        let changed = guard.custom_data_dir != new_settings.custom_data_dir
+            || guard.auto_watch_enabled != new_settings.auto_watch_enabled;
         *guard = new_settings.clone();
+        changed
+    };
+    if watcher_needs_reload {
+        reload_watcher(&app);
     }
     Ok(build_settings_response(new_settings))
 }
@@ -150,8 +307,29 @@ pub fn run() {
                 app_data_dir,
                 service: UsageService::new(cache_db_path),
                 settings: Mutex::new(initial_settings),
+                watcher: Mutex::new(None),
+                sync_lock: Mutex::new(()),
+                is_quitting: AtomicBool::new(false),
             });
+
+            setup_tray(app)?;
+            reload_watcher(app.handle());
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                let state = window.state::<AppState>();
+                let should_hide = !state.is_quitting.load(Ordering::Relaxed)
+                    && state
+                        .settings
+                        .lock()
+                        .map(|s| s.close_to_tray)
+                        .unwrap_or(true);
+                if should_hide {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             scan_and_sync,

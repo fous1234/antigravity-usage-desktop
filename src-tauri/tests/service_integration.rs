@@ -308,6 +308,91 @@ fn empty_workspace_uris_json_array_falls_back_to_unassigned_project() {
 }
 
 #[test]
+fn settings_backward_compatibility_defaults() {
+    let temp = tempdir().unwrap();
+    // 模拟 v0.1.0 旧版 settings.json（缺少 closeToTray / autoWatchEnabled 字段）
+    let legacy_json = r#"{
+        "customDataDir": null,
+        "theme": "dark",
+        "showEstimatedCost": false,
+        "modelPricing": []
+    }"#;
+    fs::write(temp.path().join("settings.json"), legacy_json).unwrap();
+
+    let loaded = antigravity_usage_desktop_lib::settings::load_settings(temp.path());
+    assert_eq!(loaded.theme, "dark");
+    assert!(!loaded.show_estimated_cost);
+    assert!(loaded.close_to_tray, "旧配置升级后应默认开启关闭到托盘");
+    assert!(loaded.auto_watch_enabled, "旧配置升级后应默认开启后台监听");
+    assert!(!loaded.model_pricing.is_empty(), "空单价表应自动补齐默认单价");
+}
+
+#[test]
+fn debounced_watcher_coalesces_writes_and_syncs() {
+    use antigravity_usage_desktop_lib::watcher::DebouncedWatcher;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    let temp = tempdir().unwrap();
+    let data_dir = temp.path().join("antigravity");
+    let cache_db = temp.path().join("cache.db");
+    fs::create_dir_all(data_dir.join("brain/conv-watch/.system_generated/logs")).unwrap();
+
+    let service = Arc::new(UsageService::with_timezone_offset(cache_db, 8 * 3600));
+    let trigger_count = Arc::new(AtomicUsize::new(0));
+
+    let svc_cb = Arc::clone(&service);
+    let dir_cb = data_dir.clone();
+    let cnt_cb = Arc::clone(&trigger_count);
+
+    let mut watcher = DebouncedWatcher::start(
+        data_dir.clone(),
+        Duration::from_millis(180),
+        move || {
+            svc_cb.sync(&dir_cb, false).unwrap();
+            cnt_cb.fetch_add(1, Ordering::SeqCst);
+        },
+    )
+    .unwrap();
+
+    // 连续快速写入 3 次日志（间隔远小于 180ms 防抖窗口）
+    let log_path = data_dir.join("brain/conv-watch/.system_generated/logs/transcript.jsonl");
+    let line1 = r#"{"type":"PLANNER_RESPONSE","created_at":"2026-12-13T01:00:00Z","model":"gemini-4-neon-medium","input_tokens":100,"cache_read_tokens":50,"output_tokens":20}"#;
+    let line2 = r#"{"type":"PLANNER_RESPONSE","created_at":"2026-12-13T01:01:00Z","model":"gemini-4-neon-medium","input_tokens":200,"cache_read_tokens":100,"output_tokens":30}"#;
+    let line3 = r#"{"type":"PLANNER_RESPONSE","created_at":"2026-12-13T01:02:00Z","model":"gemini-4-neon-medium","input_tokens":300,"cache_read_tokens":150,"output_tokens":50}"#;
+
+    fs::write(&log_path, format!("{line1}\n")).unwrap();
+    std::thread::sleep(Duration::from_millis(30));
+    fs::write(&log_path, format!("{line1}\n{line2}\n")).unwrap();
+    std::thread::sleep(Duration::from_millis(30));
+    fs::write(&log_path, format!("{line1}\n{line2}\n{line3}\n")).unwrap();
+
+    // 等待防抖触发并完成同步（最多等待 2 秒）
+    for _ in 0..40 {
+        if trigger_count.load(Ordering::SeqCst) > 0 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    // 再额外等待一小段时间确认未反复触发
+    std::thread::sleep(Duration::from_millis(250));
+    watcher.stop();
+
+    let count = trigger_count.load(Ordering::SeqCst);
+    assert!(count >= 1 && count <= 2, "防抖合并后触发次数应为 1~2，实际为 {count}");
+
+    let pricing = default_model_pricing();
+    let overview = service.get_overview(None, None, "day", &pricing).unwrap();
+    assert_eq!(overview.summary.calls, 3);
+    assert_eq!(overview.summary.input_tokens, 600);
+    assert_eq!(overview.summary.cache_read_tokens, 300);
+    assert_eq!(overview.summary.output_tokens, 100);
+    assert_eq!(overview.summary.total_tokens, 1000);
+}
+
+#[test]
 #[ignore = "仅用于本机真实 Antigravity 数据只读联调验收"]
 fn real_local_antigravity_smoke_test() {
     let data_dir = antigravity_usage_desktop_lib::settings::default_antigravity_data_dir();
