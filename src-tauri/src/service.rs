@@ -2,8 +2,8 @@
     BillingPeriodRow, BillingSummaryResponse, CurrentQuotaWindow, DailyQuotaRow, ModelPricing,
     ModelUsage, OverviewResponse, ProjectDetailResponse, ProjectUsage, QuotaCalibrationSuggestion,
     QuotaSettings, QuotaSummaryResponse, QuotaWindowItem, SessionChildRow, SessionDetailResponse,
-    SessionRow, SessionTurnDetail, SyncSummary, TodayQuotaStatus, TrendPoint, UsageMetrics,
-    WeeklyQuotaStatus,
+    SessionQuotaSlice, SessionQuotaUsage, SessionRow, SessionTurnDetail, SyncSummary,
+    TodayQuotaStatus, TrendPoint, UsageMetrics, WeeklyQuotaStatus,
 };
 use crate::settings::estimate_cost_usd;
 use chrono::{DateTime, Datelike, FixedOffset, Local, NaiveDate, TimeZone, Utc};
@@ -541,8 +541,28 @@ impl UsageService {
         period: &str,
         pricing: &[ModelPricing],
     ) -> Result<BillingSummaryResponse, String> {
+        self.get_billing_breakdown_with_quota(
+            start_date,
+            end_date,
+            period,
+            &QuotaSettings::default(),
+            pricing,
+        )
+    }
+
+    /// 独立账单明细（带 5h / 自然周参考额度占比）
+    pub fn get_billing_breakdown_with_quota(
+        &self,
+        start_date: Option<&str>,
+        end_date: Option<&str>,
+        period: &str,
+        quota: &QuotaSettings,
+        pricing: &[ModelPricing],
+    ) -> Result<BillingSummaryResponse, String> {
         let normalized_period = if period == "month" { "month" } else { "day" };
         let conn = self.open_cache_db()?;
+        let (quota_metric, effective_5h_limit, effective_weekly_limit) =
+            self.resolve_effective_quota_limits(&conn, quota, pricing)?;
         let mut stmt = conn
             .prepare(
                 "SELECT COALESCE(m.root_conversation_id, e.conversation_id),
@@ -636,6 +656,22 @@ impl UsageService {
             prev_tokens = Some(metrics.total_tokens);
             prev_cost = Some(metrics.estimated_cost_usd);
 
+            let used_val = if quota_metric == "tokens" {
+                metrics.total_tokens as f64
+            } else {
+                metrics.estimated_cost_usd
+            };
+            let five_hour_ratio = if effective_5h_limit > 0.0 {
+                Some(used_val / effective_5h_limit)
+            } else {
+                None
+            };
+            let weekly_ratio = if effective_weekly_limit > 0.0 {
+                Some(used_val / effective_weekly_limit)
+            } else {
+                None
+            };
+
             ascending.push(BillingPeriodRow {
                 bucket,
                 session_count: sessions.len() as u64,
@@ -643,6 +679,8 @@ impl UsageService {
                 token_delta_ratio,
                 cost_delta_ratio,
                 is_peak: false,
+                five_hour_ratio,
+                weekly_ratio,
             });
         }
 
@@ -745,6 +783,100 @@ impl UsageService {
             .collect();
         list.sort_by(|a, b| b.metrics.total_tokens.cmp(&a.metrics.total_tokens));
         Ok(list)
+    }
+
+    /// 解析当前生效的 5h 与自然周参考上限（手动配置优先；未配置时自动取历史峰值）
+    fn resolve_effective_quota_limits(
+        &self,
+        conn: &Connection,
+        quota: &QuotaSettings,
+        pricing: &[ModelPricing],
+    ) -> Result<(&'static str, f64, f64), String> {
+        let metric = if quota.metric == "tokens" {
+            "tokens"
+        } else {
+            "cost"
+        };
+        let manual_5h = if quota.window_5h_limit.is_finite() && quota.window_5h_limit > 0.0 {
+            quota.window_5h_limit
+        } else {
+            0.0
+        };
+        let manual_weekly = if quota.weekly_limit.is_finite() && quota.weekly_limit > 0.0 {
+            quota.weekly_limit
+        } else {
+            0.0
+        };
+        if manual_5h > 0.0 && manual_weekly > 0.0 {
+            return Ok((metric, manual_5h, manual_weekly));
+        }
+
+        let mut stmt = conn
+            .prepare(
+                "SELECT created_at_ms, local_date, model,
+                        input_tokens, cache_read_tokens, output_tokens
+                 FROM usage_events
+                 WHERE created_at_ms > 0
+                 ORDER BY created_at_ms ASC",
+            )
+            .map_err(|e| format!("查询自动额度基准失败: {e}"))?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, i64>(3)? as u64,
+                    r.get::<_, i64>(4)? as u64,
+                    r.get::<_, i64>(5)? as u64,
+                ))
+            })
+            .map_err(|e| format!("读取自动额度基准失败: {e}"))?;
+
+        let mut cur_end_ms: i64 = 0;
+        let mut cur_val: f64 = 0.0;
+        let mut peak_5h: f64 = 0.0;
+        let mut weekly_vals: HashMap<String, f64> = HashMap::new();
+
+        for row in rows.flatten() {
+            let (ts_ms, local_date, model, inp, cache, out) = row;
+            let total_tokens = inp + cache + out;
+            let val = if metric == "tokens" {
+                total_tokens as f64
+            } else {
+                estimate_cost_usd(&model, inp, cache, out, pricing).0
+            };
+
+            if cur_end_ms == 0 || ts_ms >= cur_end_ms {
+                if cur_val > peak_5h {
+                    peak_5h = cur_val;
+                }
+                cur_end_ms = ts_ms + WINDOW_5H_MS;
+                cur_val = val;
+            } else {
+                cur_val += val;
+            }
+
+            if let Ok(d) = NaiveDate::parse_from_str(&local_date, "%Y-%m-%d") {
+                let iso = d.iso_week();
+                let wk_key = format!("{}-W{:02}", iso.year(), iso.week());
+                *weekly_vals.entry(wk_key).or_insert(0.0) += val;
+            }
+        }
+        if cur_val > peak_5h {
+            peak_5h = cur_val;
+        }
+        let peak_weekly = weekly_vals
+            .into_values()
+            .fold(0.0_f64, |acc, v| if v > acc { v } else { acc });
+
+        let eff_5h = if manual_5h > 0.0 { manual_5h } else { peak_5h };
+        let eff_weekly = if manual_weekly > 0.0 {
+            manual_weekly
+        } else {
+            peak_weekly
+        };
+        Ok((metric, eff_5h, eff_weekly))
     }
 
     /// 查询 5 小时窗口与自然周参考额度汇总（使用当前本机时间戳）
@@ -966,6 +1098,30 @@ impl UsageService {
             }
         }
 
+        // 解析生效参考上限（手动配置优先；未配置时自动取历史单次 5h 峰值与历史最高自然周）
+        let auto_w5h_limit = if metric == "tokens" {
+            peak_w5h_tokens as f64
+        } else {
+            peak_w5h_cost
+        };
+        let auto_weekly_limit = if metric == "tokens" {
+            peak_wk_tokens as f64
+        } else {
+            peak_wk_cost
+        };
+        let effective_window_5h_limit = if window_5h_configured {
+            window_5h_limit
+        } else {
+            auto_w5h_limit
+        };
+        let effective_weekly_limit = if weekly_configured {
+            weekly_limit
+        } else {
+            auto_weekly_limit
+        };
+        let window_5h_is_auto = !window_5h_configured && effective_window_5h_limit > 0.0;
+        let weekly_is_auto = !weekly_configured && effective_weekly_limit > 0.0;
+
         // 当前活跃 5 小时窗口状态
         let current_window = match windows.last() {
             Some(last) if now_ms < last.end_ms && now_ms >= last.start_ms => {
@@ -980,7 +1136,7 @@ impl UsageService {
                     total_tokens: last.total_tokens,
                     estimated_cost_usd: last.estimated_cost_usd,
                     used_value: used_val,
-                    ratio: calc_ratio(used_val, window_5h_limit),
+                    ratio: calc_ratio(used_val, effective_window_5h_limit),
                 }
             }
             _ => CurrentQuotaWindow {
@@ -992,7 +1148,7 @@ impl UsageService {
                 total_tokens: 0,
                 estimated_cost_usd: 0.0,
                 used_value: 0.0,
-                ratio: calc_ratio(0.0, window_5h_limit),
+                ratio: calc_ratio(0.0, effective_window_5h_limit),
             },
         };
 
@@ -1006,7 +1162,7 @@ impl UsageService {
                 total_tokens: d.total_tokens,
                 estimated_cost_usd: d.estimated_cost_usd,
                 used_value: used_val,
-                ratio: calc_ratio(used_val, window_5h_limit),
+                ratio: calc_ratio(used_val, effective_window_5h_limit),
             }
         } else {
             TodayQuotaStatus {
@@ -1016,7 +1172,7 @@ impl UsageService {
                 total_tokens: 0,
                 estimated_cost_usd: 0.0,
                 used_value: 0.0,
-                ratio: calc_ratio(0.0, window_5h_limit),
+                ratio: calc_ratio(0.0, effective_window_5h_limit),
             }
         };
 
@@ -1031,7 +1187,7 @@ impl UsageService {
                 total_tokens: wk.total_tokens,
                 estimated_cost_usd: wk.estimated_cost_usd,
                 used_value: used_val,
-                ratio: calc_ratio(used_val, weekly_limit),
+                ratio: calc_ratio(used_val, effective_weekly_limit),
             }
         } else {
             WeeklyQuotaStatus {
@@ -1042,7 +1198,7 @@ impl UsageService {
                 total_tokens: 0,
                 estimated_cost_usd: 0.0,
                 used_value: 0.0,
-                ratio: calc_ratio(0.0, weekly_limit),
+                ratio: calc_ratio(0.0, effective_weekly_limit),
             }
         };
 
@@ -1062,7 +1218,7 @@ impl UsageService {
                     total_tokens: acc.total_tokens,
                     estimated_cost_usd: acc.estimated_cost_usd,
                     used_value: used_val,
-                    ratio: calc_ratio(used_val, window_5h_limit),
+                    ratio: calc_ratio(used_val, effective_window_5h_limit),
                 }
             })
             .collect();
@@ -1086,7 +1242,7 @@ impl UsageService {
                     total_tokens: w.total_tokens,
                     estimated_cost_usd: w.estimated_cost_usd,
                     used_value: used_val,
-                    ratio: calc_ratio(used_val, window_5h_limit),
+                    ratio: calc_ratio(used_val, effective_window_5h_limit),
                 }
             })
             .collect();
@@ -1114,6 +1270,10 @@ impl UsageService {
             weekly_limit,
             window_5h_configured,
             weekly_configured,
+            effective_window_5h_limit,
+            effective_weekly_limit,
+            window_5h_is_auto,
+            weekly_is_auto,
             current_window,
             today,
             current_week,
@@ -1188,6 +1348,26 @@ impl UsageService {
         sort_by: &str,
         pricing: &[ModelPricing],
     ) -> Result<Vec<SessionRow>, String> {
+        self.get_sessions_with_quota(
+            start_date,
+            end_date,
+            search,
+            sort_by,
+            &QuotaSettings::default(),
+            pricing,
+        )
+    }
+
+    /// 查询按根主会话折叠的会话明细（附带 5h/周参考额度切片与日志文件大小）
+    pub fn get_sessions_with_quota(
+        &self,
+        start_date: Option<&str>,
+        end_date: Option<&str>,
+        search: Option<&str>,
+        sort_by: &str,
+        quota: &QuotaSettings,
+        pricing: &[ModelPricing],
+    ) -> Result<Vec<SessionRow>, String> {
         let conn = self.open_cache_db()?;
 
         // 先加载元数据映射以便补齐根主会话标题与工作区
@@ -1219,6 +1399,175 @@ impl UsageService {
                 .map_err(|e| format!("遍历会话元数据缓存失败: {e}"))?;
             for row in mrows.flatten() {
                 meta_map.insert(row.0, row.1);
+            }
+        }
+
+        // 加载日志文件字节数映射（用于展示单会话日志大小）
+        let mut file_size_map: HashMap<String, u64> = HashMap::new();
+        {
+            let mut fstmt = conn
+                .prepare("SELECT conversation_id, file_size FROM scanned_files")
+                .map_err(|e| format!("读取日志文件大小缓存失败: {e}"))?;
+            let frows = fstmt
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64)))
+                .map_err(|e| format!("遍历日志文件大小缓存失败: {e}"))?;
+            for row in frows.flatten() {
+                file_size_map.insert(row.0, row.1);
+            }
+        }
+
+        // 计算全局 5h / 自然周窗口轨迹并映射至各根会话在查询区间内的额度切片
+        let (quota_metric, effective_5h_limit, effective_weekly_limit) =
+            self.resolve_effective_quota_limits(&conn, quota, pricing)?;
+        let mut session_quota_map: HashMap<String, SessionQuotaUsage> = HashMap::new();
+        if effective_5h_limit > 0.0 || effective_weekly_limit > 0.0 {
+            let mut qstmt = conn
+                .prepare(
+                    "SELECT conversation_id, created_at_ms, local_date, model,
+                            input_tokens, cache_read_tokens, output_tokens
+                     FROM usage_events
+                     WHERE created_at_ms > 0
+                     ORDER BY created_at_ms ASC",
+                )
+                .map_err(|e| format!("查询会话额度轨迹失败: {e}"))?;
+            let qrows = qstmt
+                .query_map([], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, i64>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, i64>(4)? as u64,
+                        r.get::<_, i64>(5)? as u64,
+                        r.get::<_, i64>(6)? as u64,
+                    ))
+                })
+                .map_err(|e| format!("读取会话额度轨迹失败: {e}"))?;
+
+            // (root_id, window_start_ms) -> (window_end_ms, session_used_in_window, window_end_used)
+            let mut root_5h_slices: HashMap<String, BTreeMap<i64, (i64, f64, f64)>> =
+                HashMap::new();
+            // (root_id, week_key) -> (week_start_str, week_end_str, session_used_in_week, week_end_used)
+            let mut root_wk_slices: HashMap<String, BTreeMap<String, (String, String, f64, f64)>> =
+                HashMap::new();
+
+            let mut cur_w5h_start: i64 = 0;
+            let mut cur_w5h_end: i64 = 0;
+            let mut cur_w5h_total: f64 = 0.0;
+            let mut week_totals: HashMap<String, f64> = HashMap::new();
+
+            for row in qrows.flatten() {
+                let (conv_id, ts_ms, local_date, model, inp, cache, out) = row;
+                let total_tokens = inp + cache + out;
+                let val = if quota_metric == "tokens" {
+                    total_tokens as f64
+                } else {
+                    estimate_cost_usd(&model, inp, cache, out, pricing).0
+                };
+
+                if cur_w5h_end == 0 || ts_ms >= cur_w5h_end {
+                    cur_w5h_start = ts_ms;
+                    cur_w5h_end = ts_ms + WINDOW_5H_MS;
+                    cur_w5h_total = val;
+                } else {
+                    cur_w5h_total += val;
+                }
+
+                let wk_info = NaiveDate::parse_from_str(&local_date, "%Y-%m-%d")
+                    .ok()
+                    .map(|d| {
+                        let iso = d.iso_week();
+                        let wk_key = format!("{}-W{:02}", iso.year(), iso.week());
+                        let monday =
+                            d - chrono::Duration::days(d.weekday().num_days_from_monday() as i64);
+                        let sunday = monday + chrono::Duration::days(6);
+                        let wk_total = week_totals.entry(wk_key.clone()).or_insert(0.0);
+                        *wk_total += val;
+                        (
+                            wk_key,
+                            monday.format("%Y-%m-%d").to_string(),
+                            sunday.format("%Y-%m-%d").to_string(),
+                            *wk_total,
+                        )
+                    });
+
+                let in_filter = start_date.map_or(true, |s| local_date.as_str() >= s)
+                    && end_date.map_or(true, |e| local_date.as_str() <= e);
+                if !in_filter {
+                    continue;
+                }
+
+                let root_id = meta_map
+                    .get(&conv_id)
+                    .map(|m| m.0.clone())
+                    .filter(|r| !r.is_empty())
+                    .unwrap_or(conv_id);
+
+                if effective_5h_limit > 0.0 {
+                    let entry = root_5h_slices
+                        .entry(root_id.clone())
+                        .or_default()
+                        .entry(cur_w5h_start)
+                        .or_insert((cur_w5h_end, 0.0, 0.0));
+                    entry.1 += val;
+                    entry.2 = cur_w5h_total;
+                }
+
+                if effective_weekly_limit > 0.0 {
+                    if let Some((wk_key, wk_start, wk_end, wk_total)) = wk_info {
+                        let entry = root_wk_slices
+                            .entry(root_id)
+                            .or_default()
+                            .entry(wk_key)
+                            .or_insert((wk_start, wk_end, 0.0, 0.0));
+                        entry.2 += val;
+                        entry.3 = wk_total;
+                    }
+                }
+            }
+
+            let mut all_roots: HashSet<String> = HashSet::new();
+            all_roots.extend(root_5h_slices.keys().cloned());
+            all_roots.extend(root_wk_slices.keys().cloned());
+
+            for root_id in all_roots {
+                let five_hour = root_5h_slices
+                    .remove(&root_id)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|(w_start, (w_end, used_val, w_end_used))| {
+                        let delta_ratio = used_val / effective_5h_limit;
+                        let end_used_ratio = w_end_used / effective_5h_limit;
+                        SessionQuotaSlice {
+                            window_start_at: self.format_local_datetime(w_start),
+                            window_end_at: self.format_local_datetime(w_end),
+                            used_value: used_val,
+                            delta_ratio,
+                            window_end_used_ratio: end_used_ratio,
+                            remaining_ratio: (1.0 - end_used_ratio).clamp(0.0, 1.0),
+                        }
+                    })
+                    .collect();
+
+                let weekly = root_wk_slices
+                    .remove(&root_id)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|(_wk_key, (wk_start, wk_end, used_val, wk_end_used))| {
+                        let delta_ratio = used_val / effective_weekly_limit;
+                        let end_used_ratio = wk_end_used / effective_weekly_limit;
+                        SessionQuotaSlice {
+                            window_start_at: wk_start,
+                            window_end_at: wk_end,
+                            used_value: used_val,
+                            delta_ratio,
+                            window_end_used_ratio: end_used_ratio,
+                            remaining_ratio: (1.0 - end_used_ratio).clamp(0.0, 1.0),
+                        }
+                    })
+                    .collect();
+
+                session_quota_map.insert(root_id, SessionQuotaUsage { five_hour, weekly });
             }
         }
 
@@ -1280,6 +1629,7 @@ impl UsageService {
             total_metrics: UsageMetrics,
             models: HashSet<String>,
             max_ts: i64,
+            log_size_bytes: u64,
             children: Vec<SessionChildRow>,
             subagent_count: usize,
             side_question_count: usize,
@@ -1299,6 +1649,7 @@ impl UsageService {
                 total_metrics: UsageMetrics::default(),
                 models: HashSet::new(),
                 max_ts: 0,
+                log_size_bytes: 0,
                 children: Vec::new(),
                 subagent_count: 0,
                 side_question_count: 0,
@@ -1306,6 +1657,7 @@ impl UsageService {
 
             add_metrics(&mut bucket.total_metrics, &agg.metrics);
             bucket.models.extend(agg.models.iter().cloned());
+            bucket.log_size_bytes += file_size_map.get(&conv_id).copied().unwrap_or(0);
             if agg.max_ts > bucket.max_ts {
                 bucket.max_ts = agg.max_ts;
             }
@@ -1381,6 +1733,12 @@ impl UsageService {
                 }
             }
 
+            let local_date = self
+                .to_local_date(bucket.max_ts)
+                .map(|d| d.format("%Y-%m-%d").to_string())
+                .unwrap_or_default();
+            let quota_usage = session_quota_map.remove(&root_id);
+
             result.push((
                 bucket.max_ts,
                 SessionRow {
@@ -1390,11 +1748,14 @@ impl UsageService {
                     project_path,
                     models,
                     last_active_at: self.format_local_datetime(bucket.max_ts),
+                    local_date,
+                    log_size_bytes: bucket.log_size_bytes,
                     subagent_count: bucket.subagent_count,
                     side_question_count: bucket.side_question_count,
                     total_metrics: bucket.total_metrics,
                     own_metrics: bucket.own_metrics,
                     children: bucket.children,
+                    quota_usage,
                 },
             ));
         }

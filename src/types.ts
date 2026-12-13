@@ -111,6 +111,10 @@ export interface QuotaSummaryResponse {
   weeklyLimit: number;
   window5hConfigured: boolean;
   weeklyConfigured: boolean;
+  effectiveWindow5hLimit: number;
+  effectiveWeeklyLimit: number;
+  window5hIsAuto: boolean;
+  weeklyIsAuto: boolean;
   currentWindow: CurrentQuotaWindow;
   today: TodayQuotaStatus;
   currentWeek: WeeklyQuotaStatus;
@@ -219,6 +223,20 @@ export interface SessionChildRow {
   metrics: UsageMetrics;
 }
 
+export interface SessionQuotaSlice {
+  windowStartAt: string;
+  windowEndAt: string;
+  usedValue: number;
+  deltaRatio: number;
+  windowEndUsedRatio: number;
+  remainingRatio: number;
+}
+
+export interface SessionQuotaUsage {
+  fiveHour: SessionQuotaSlice[];
+  weekly: SessionQuotaSlice[];
+}
+
 export interface SessionRow {
   conversationId: string;
   title: string;
@@ -226,11 +244,14 @@ export interface SessionRow {
   projectPath: string;
   models: string[];
   lastActiveAt: string;
+  localDate: string;
+  logSizeBytes: number;
   subagentCount: number;
   sideQuestionCount: number;
   totalMetrics: UsageMetrics;
   ownMetrics: UsageMetrics;
   children: SessionChildRow[];
+  quotaUsage: SessionQuotaUsage | null;
 }
 
 export interface ProjectDetailResponse {
@@ -279,6 +300,8 @@ export interface BillingPeriodRow {
   tokenDeltaRatio: number | null;
   costDeltaRatio: number | null;
   isPeak: boolean;
+  fiveHourRatio: number | null;
+  weeklyRatio: number | null;
 }
 
 export interface BillingSummaryResponse {
@@ -479,4 +502,29 @@ export function computePresetRange(preset: DatePreset): {
     return { start: toLocalDateStr(d), end: today };
   }
   return { start: null, end: null };
+}
+
+/** 格式化估算额度（如“约 42%”或“<1%”），对齐 Codex 视觉密度 */
+export function formatApproxQuota(
+  ratio: number | null | undefined,
+  approxPrefix: string,
+): string {
+  if (ratio === null || ratio === undefined || !Number.isFinite(ratio)) return "--";
+  const pct = ratio * 100;
+  if (pct <= 0) return "--";
+  if (pct < 0.5) return "<1%";
+  return `${approxPrefix} ${Math.round(pct)}%`;
+}
+
+/** 格式化日志文件字节数 */
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB"];
+  let val = bytes;
+  let idx = 0;
+  while (val >= 1024 && idx < units.length - 1) {
+    val /= 1024;
+    idx += 1;
+  }
+  return idx === 0 ? `${Math.round(val)} B` : `${val.toFixed(1)} ${units[idx]}`;
 }

@@ -236,6 +236,29 @@ pub struct SessionChildRow {
     pub metrics: UsageMetrics,
 }
 
+/// 单个会话在某 5h 窗口或自然周内的参考额度切片
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionQuotaSlice {
+    pub window_start_at: String,
+    pub window_end_at: String,
+    pub used_value: f64,
+    /// 本会话（含子会话）在该窗口内的消耗占有效基准的比例
+    pub delta_ratio: f64,
+    /// 本会话结束时刻该窗口累计占比
+    pub window_end_used_ratio: f64,
+    /// 估算窗口剩余比例（0.0 ~ 1.0）
+    pub remaining_ratio: f64,
+}
+
+/// 单个会话的 5h 与自然周参考额度明细
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionQuotaUsage {
+    pub five_hour: Vec<SessionQuotaSlice>,
+    pub weekly: Vec<SessionQuotaSlice>,
+}
+
 /// 按根主会话折叠后的会话明细行
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -246,6 +269,10 @@ pub struct SessionRow {
     pub project_path: String,
     pub models: Vec<String>,
     pub last_active_at: String,
+    /// 按本机时区归属的自然日（YYYY-MM-DD），用于按日分组展示
+    pub local_date: String,
+    /// 主会话及全部子会话日志文件总字节数
+    pub log_size_bytes: u64,
     pub subagent_count: usize,
     pub side_question_count: usize,
     /// 包含主会话与全部子会话在内的合并指标
@@ -254,6 +281,8 @@ pub struct SessionRow {
     pub own_metrics: UsageMetrics,
     /// 展开后展示的子智能体与侧边追问列表
     pub children: Vec<SessionChildRow>,
+    /// 本会话的 5 小时窗口与自然周参考额度切片（无有效基准时为 None）
+    pub quota_usage: Option<SessionQuotaUsage>,
 }
 
 /// 单个周期（日/月）的预算使用状态
@@ -350,6 +379,10 @@ pub struct BillingPeriodRow {
     pub cost_delta_ratio: Option<f64>,
     /// 是否为当前查询区间内总 Token 峰值周期
     pub is_peak: bool,
+    /// 该周期累计 5 小时参考额度占比（支持单日/单月累加超过 1.0）
+    pub five_hour_ratio: Option<f64>,
+    /// 该周期累计自然周参考额度占比
+    pub weekly_ratio: Option<f64>,
 }
 
 /// 独立账单明细视图响应体
@@ -467,6 +500,16 @@ pub struct QuotaSummaryResponse {
     #[serde(rename = "window5hConfigured")]
     pub window_5h_configured: bool,
     pub weekly_configured: bool,
+    /// 当前实际生效的 5h 参考上限（手动优先，未配置时自动取历史峰值）
+    #[serde(rename = "effectiveWindow5hLimit")]
+    pub effective_window_5h_limit: f64,
+    /// 当前实际生效的自然周参考上限（手动优先，未配置时自动取历史峰值）
+    pub effective_weekly_limit: f64,
+    /// 5h 基准是否处于自动历史峰值估算模式
+    #[serde(rename = "window5hIsAuto")]
+    pub window_5h_is_auto: bool,
+    /// 自然周基准是否处于自动历史峰值估算模式
+    pub weekly_is_auto: bool,
     pub current_window: CurrentQuotaWindow,
     pub today: TodayQuotaStatus,
     pub current_week: WeeklyQuotaStatus,

@@ -234,14 +234,14 @@ export function OverviewTab({
                       {t("quotaCurrent5hLabel")}
                     </span>
                     <span className="font-semibold tabular-nums">
-                      {quotaSummary.window5hConfigured
+                      {quotaSummary.effectiveWindow5hLimit > 0
                         ? formatQuotaPercent(quotaSummary.currentWindow.ratio)
                         : quotaSummary.metric === "cost"
                           ? formatUsd(quotaSummary.currentWindow.estimatedCostUsd)
                           : formatTokens(quotaSummary.currentWindow.totalTokens)}
                     </span>
                   </div>
-                  {quotaSummary.window5hConfigured && (
+                  {quotaSummary.effectiveWindow5hLimit > 0 && (
                     <div className="h-1.5 w-full rounded-full bg-[var(--surface-muted)] overflow-hidden">
                       <div
                         className={`h-full rounded-full transition-all ${
@@ -271,10 +271,16 @@ export function OverviewTab({
                           })
                         : t("quotaIdleHint")}
                     </span>
-                    {!quotaSummary.window5hConfigured && (
-                      <span className="shrink-0 text-[var(--fg-muted)]/75">
-                        {t("quotaNotConfigured")}
+                    {quotaSummary.window5hIsAuto ? (
+                      <span className="shrink-0 px-1.5 py-px rounded bg-[var(--surface-muted)] text-[9px] text-[var(--fg-muted)]">
+                        {t("quotaAutoBaselineBadge")}
                       </span>
+                    ) : (
+                      !quotaSummary.window5hConfigured && (
+                        <span className="shrink-0 text-[var(--fg-muted)]/75">
+                          {t("quotaNotConfigured")}
+                        </span>
+                      )
                     )}
                   </div>
                 </div>
@@ -300,7 +306,7 @@ export function OverviewTab({
                             : ""
                         }`}
                       >
-                        {quotaSummary.window5hConfigured
+                        {quotaSummary.effectiveWindow5hLimit > 0
                           ? formatQuotaPercent(quotaSummary.today.ratio)
                           : quotaSummary.metric === "cost"
                             ? formatUsd(quotaSummary.today.estimatedCostUsd)
@@ -315,14 +321,14 @@ export function OverviewTab({
                         {t("quotaWeeklyLabel")}
                       </span>
                       <span className="font-semibold">
-                        {quotaSummary.weeklyConfigured
+                        {quotaSummary.effectiveWeeklyLimit > 0
                           ? formatQuotaPercent(quotaSummary.currentWeek.ratio)
                           : quotaSummary.metric === "cost"
                             ? formatUsd(quotaSummary.currentWeek.estimatedCostUsd)
                             : formatTokens(quotaSummary.currentWeek.totalTokens)}
                       </span>
                     </div>
-                    {quotaSummary.weeklyConfigured && (
+                    {quotaSummary.effectiveWeeklyLimit > 0 && (
                       <div className="h-1.5 w-full rounded-full bg-[var(--surface-muted)] overflow-hidden">
                         <div
                           className={`h-full rounded-full transition-all ${
