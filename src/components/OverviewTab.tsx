@@ -82,7 +82,7 @@ export function OverviewTab({
   return (
     <div className="space-y-5">
       {/* 顶部 Hero Bento 容器：左侧 4 张 Sparkline KPI 子卡 + 右侧今日与预算侧卡 */}
-      <div className="bento-card overflow-hidden grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_18.5rem]">
+      <div className="bento-card overflow-hidden grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_17rem]">
         {/* 左侧 KPI 区域 */}
         <div className="p-5 space-y-4">
           <div>
@@ -178,7 +178,7 @@ export function OverviewTab({
         </div>
 
         {/* 右侧今日与预算状态聚焦栏 */}
-        <div className="border-t xl:border-t-0 xl:border-l border-[var(--border)] bg-[var(--surface-muted)]/60 p-5 flex flex-col justify-between gap-4">
+        <div className="border-t lg:border-t-0 lg:border-l border-[var(--border)] bg-[var(--surface-muted)]/60 p-5 flex flex-col justify-between gap-4">
           <div className="space-y-4">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 text-xs font-semibold">
@@ -503,7 +503,7 @@ function SparkKpiCard({
   gradientId: string;
 }) {
   return (
-    <div className="bento-subcard p-4 flex flex-col justify-between min-h-[156px]">
+    <div className="bento-subcard p-3.5 flex flex-col justify-between min-h-[144px]">
       <div>
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">

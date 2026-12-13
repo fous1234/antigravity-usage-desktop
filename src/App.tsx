@@ -382,7 +382,7 @@ function AppShell({
           sidebarCollapsed ? "w-[68px]" : "w-56"
         } shrink-0 flex flex-col justify-between py-4 px-2.5 transition-[width] duration-200 select-none`}
       >
-        <div className="space-y-5">
+        <div className="flex-1 min-h-0 overflow-y-auto space-y-5 pr-0.5">
           {/* 品牌头部 */}
           <div
             className={`flex items-center ${
@@ -480,7 +480,7 @@ function AppShell({
 
         {/* 底部同步状态摘要 */}
         <div
-          className={`pt-3 border-t border-[var(--border)] text-[11px] text-[var(--fg-muted)] space-y-1 ${
+          className={`shrink-0 pt-3 pb-1 border-t border-[var(--border)] text-[11px] text-[var(--fg-muted)] space-y-1 ${
             sidebarCollapsed ? "flex flex-col items-center px-0" : "px-2.5"
           }`}
         >
@@ -897,7 +897,7 @@ function AppShell({
                 }
               }}
               onForceRebuild={() => runSync(true)}
-              appVersion="0.4.0"
+              appVersion="0.4.1"
               updateChecking={updateChecking}
               updateInstalling={updateInstalling}
               updateAvailableVersion={pendingUpdate?.version ?? null}
