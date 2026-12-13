@@ -65,6 +65,6 @@ jobs:
           tagName: v__VERSION__
           releaseName: "Antigravity Usage Desktop v__VERSION__"
           releaseBody: "Local-first Google Antigravity token usage tracker. Download the installer for your OS below (signed artifacts included for in-app auto-update)."
-          releaseDraft: true
+          releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}

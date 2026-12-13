@@ -923,15 +923,107 @@ fn quota_5h_windows_daily_accumulation_midnight_split_and_calibration() {
     assert_eq!(res_cost.daily_quota.len(), 1);
     assert_eq!(res_cost.daily_quota[0].date, "2026-12-07");
 
-    // 场景 C：未配置基准（limit = 0）时平滑降级，不出现 NaN / 除零
+    // 场景 C：未手动配置基准（limit = 0）时自动采用历史峰值作为有效基准，开箱即有估算占比
     let unconfigured = service
         .get_quota_summary_at(None, None, &QuotaSettings::default(), &pricing, active_now_ms)
         .unwrap();
     assert!(!unconfigured.window_5h_configured);
     assert!(!unconfigured.weekly_configured);
-    assert!(unconfigured.current_window.ratio.is_none());
-    assert!(unconfigured.today.ratio.is_none());
-    assert!(unconfigured.current_week.ratio.is_none());
+    assert!(unconfigured.window_5h_is_auto);
+    assert!(unconfigured.weekly_is_auto);
+    // 默认 cost 口径：5h 最高窗 600k * $1.25/M = $0.75；周最高 1.6M * $1.25/M = $2.00
+    assert!((unconfigured.effective_window_5h_limit - 0.75).abs() < 1e-6);
+    assert!((unconfigured.effective_weekly_limit - 2.0).abs() < 1e-6);
+    assert!((unconfigured.current_window.ratio.unwrap() - (0.625 / 0.75)).abs() < 1e-6);
+    assert!((unconfigured.current_week.ratio.unwrap() - 1.0).abs() < 1e-6);
+}
+
+#[test]
+fn billing_quota_ratios_and_session_cross_window_slices() {
+    use antigravity_usage_desktop_lib::models::QuotaSettings;
+
+    let temp = tempdir().unwrap();
+    let data_dir = temp.path().join("antigravity");
+    let cache_db = temp.path().join("cache.db");
+
+    // 构造跨两个 5h 窗口的单条会话 conv-long：
+    // 窗口 1（2026-12-07 09:00 ~ 14:00）：400,000 tokens
+    // 窗口 2（2026-12-07 15:00 ~ 20:00）：600,000 tokens
+    // 另加一条同日同窗口 2 的会话 conv-short（2026-12-07 16:00）：200,000 tokens
+    write_transcript(
+        &data_dir,
+        "conv-long",
+        &[
+            r#"{"type":"PLANNER_RESPONSE","created_at":"2026-12-07T01:00:00Z","model":"gemini-4-neon-medium","input_tokens":400000,"cache_read_tokens":0,"output_tokens":0}"#,
+            r#"{"type":"PLANNER_RESPONSE","created_at":"2026-12-07T07:00:00Z","model":"gemini-4-neon-medium","input_tokens":600000,"cache_read_tokens":0,"output_tokens":0}"#,
+        ],
+    );
+    write_transcript(
+        &data_dir,
+        "conv-short",
+        &[
+            r#"{"type":"PLANNER_RESPONSE","created_at":"2026-12-07T08:00:00Z","model":"gemini-4-neon-medium","input_tokens":200000,"cache_read_tokens":0,"output_tokens":0}"#,
+        ],
+    );
+
+    let service = UsageService::with_timezone_offset(cache_db, 8 * 3600);
+    service.sync(&data_dir, false).unwrap();
+    let pricing = default_model_pricing();
+    let quota = QuotaSettings {
+        metric: "tokens".to_string(),
+        window_5h_limit: 1_000_000.0,
+        weekly_limit: 2_000_000.0,
+    };
+
+    // 1. 按日/按月账单应返回准确的 five_hour_ratio 和 weekly_ratio
+    // 当日总计 1,200,000 => 5h = 120% (1.2), 周 = 60% (0.6)
+    let daily = service
+        .get_billing_breakdown_with_quota(None, None, "day", &quota, &pricing)
+        .unwrap();
+    assert_eq!(daily.rows.len(), 1);
+    assert!((daily.rows[0].five_hour_ratio.unwrap() - 1.2).abs() < 1e-6);
+    assert!((daily.rows[0].weekly_ratio.unwrap() - 0.6).abs() < 1e-6);
+
+    let monthly = service
+        .get_billing_breakdown_with_quota(None, None, "month", &quota, &pricing)
+        .unwrap();
+    assert_eq!(monthly.rows.len(), 1);
+    assert!((monthly.rows[0].five_hour_ratio.unwrap() - 1.2).abs() < 1e-6);
+    assert!((monthly.rows[0].weekly_ratio.unwrap() - 0.6).abs() < 1e-6);
+
+    // 2. 会话跨窗口切片、local_date 与 log_size_bytes
+    let sessions = service
+        .get_sessions_with_quota(None, None, None, "time", &quota, &pricing)
+        .unwrap();
+    assert_eq!(sessions.len(), 2);
+
+    let long_sess = sessions
+        .iter()
+        .find(|s| s.conversation_id == "conv-long")
+        .expect("应找到 conv-long");
+    assert_eq!(long_sess.local_date, "2026-12-07");
+    assert!(long_sess.log_size_bytes > 0);
+    let q_long = long_sess.quota_usage.as_ref().expect("应含 quota_usage");
+    assert_eq!(q_long.five_hour.len(), 2);
+    // 窗口 1：用 40%，剩 60%
+    assert!((q_long.five_hour[0].delta_ratio - 0.4).abs() < 1e-6);
+    assert!((q_long.five_hour[0].remaining_ratio - 0.6).abs() < 1e-6);
+    // 窗口 2：conv-long 在 15:00 触发，当时窗口累计 60%，剩 40%
+    assert!((q_long.five_hour[1].delta_ratio - 0.6).abs() < 1e-6);
+    assert!((q_long.five_hour[1].remaining_ratio - 0.4).abs() < 1e-6);
+    // 周窗口：总计 1,000,000 / 2,000,000 = 50%
+    assert_eq!(q_long.weekly.len(), 1);
+    assert!((q_long.weekly[0].delta_ratio - 0.5).abs() < 1e-6);
+
+    let short_sess = sessions
+        .iter()
+        .find(|s| s.conversation_id == "conv-short")
+        .expect("应找到 conv-short");
+    let q_short = short_sess.quota_usage.as_ref().expect("应含 quota_usage");
+    assert_eq!(q_short.five_hour.len(), 1);
+    // conv-short 在窗口 2 消耗 20%，结束后窗口累计 80%，剩余 20%
+    assert!((q_short.five_hour[0].delta_ratio - 0.2).abs() < 1e-6);
+    assert!((q_short.five_hour[0].remaining_ratio - 0.2).abs() < 1e-6);
 }
 
 #[test]

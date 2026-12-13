@@ -316,17 +316,18 @@ fn get_billing_breakdown(
     end_date: Option<String>,
     period: Option<String>,
 ) -> Result<BillingSummaryResponse, String> {
-    let pricing = {
+    let (quota, pricing) = {
         let cfg = state
             .settings
             .lock()
             .map_err(|_| "读取设置锁失败".to_string())?;
-        cfg.model_pricing.clone()
+        (cfg.quota.clone(), cfg.model_pricing.clone())
     };
-    state.service.get_billing_breakdown(
+    state.service.get_billing_breakdown_with_quota(
         start_date.as_deref(),
         end_date.as_deref(),
         period.as_deref().unwrap_or("day"),
+        &quota,
         &pricing,
     )
 }
@@ -396,18 +397,19 @@ fn get_sessions(
     search: Option<String>,
     sort_by: Option<String>,
 ) -> Result<Vec<SessionRow>, String> {
-    let pricing = {
+    let (quota, pricing) = {
         let cfg = state
             .settings
             .lock()
             .map_err(|_| "读取设置锁失败".to_string())?;
-        cfg.model_pricing.clone()
+        (cfg.quota.clone(), cfg.model_pricing.clone())
     };
-    state.service.get_sessions(
+    state.service.get_sessions_with_quota(
         start_date.as_deref(),
         end_date.as_deref(),
         search.as_deref(),
         sort_by.as_deref().unwrap_or("time"),
+        &quota,
         &pricing,
     )
 }

@@ -907,7 +907,7 @@ function AppShell({
                 }
               }}
               onForceRebuild={() => runSync(true)}
-              appVersion="0.5.0"
+              appVersion="0.6.0"
               updateChecking={updateChecking}
               updateInstalling={updateInstalling}
               updateAvailableVersion={pendingUpdate?.version ?? null}
