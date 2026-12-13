@@ -185,27 +185,27 @@ export function ProjectsTab({
           <div className="flex items-center gap-3 min-w-0">
             <button
               onClick={() => setSelectedPath(null)}
-              className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1.5 cursor-pointer shrink-0"
+              className="px-3.5 py-1.5 text-xs font-medium rounded-full border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-muted)] flex items-center gap-1.5 cursor-pointer shrink-0 transition"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               {t("projectBackToList")}
             </button>
             <div className="min-w-0">
-              <div className="flex items-center gap-2 font-semibold text-slate-900 dark:text-white">
-                <FolderGit2 className="w-4 h-4 text-indigo-500 shrink-0" />
+              <div className="flex items-center gap-2 font-semibold">
+                <FolderGit2 className="w-4 h-4 text-[var(--fg-muted)] shrink-0" />
                 <span className="truncate">
                   {detail?.projectName ?? selectedPath}
                 </span>
               </div>
               {selectedPath && (
-                <div className="text-xs text-slate-400 truncate font-mono">
+                <div className="text-xs text-[var(--fg-muted)] truncate font-mono">
                   {selectedPath}
                 </div>
               )}
             </div>
           </div>
 
-          <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 bg-white dark:bg-slate-900">
+          <div className="inline-flex rounded-full border border-[var(--border)] p-0.5 bg-[var(--surface-muted)]">
             {(
               [
                 ["day", t("granDay")],
@@ -216,10 +216,10 @@ export function ProjectsTab({
               <button
                 key={g}
                 onClick={() => onGranularityChange(g)}
-                className={`px-2.5 py-1 text-xs rounded-md transition cursor-pointer ${
+                className={`px-3 py-1 text-xs rounded-full transition cursor-pointer ${
                   granularity === g
-                    ? "bg-indigo-600 text-white font-medium"
-                    : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
+                    ? "bg-[var(--surface)] text-[var(--fg)] font-medium shadow-xs"
+                    : "text-[var(--fg-muted)] hover:text-[var(--fg)]"
                 }`}
               >
                 {label}
@@ -275,12 +275,12 @@ export function ProjectsTab({
             </div>
 
             {/* 项目独立趋势图 */}
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
-              <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-100 mb-4">
+            <div className="bento-card p-5">
+              <h3 className="text-sm font-semibold mb-4">
                 {t("projectDetailTrendTitle")}
               </h3>
               {detail.trend.length === 0 ? (
-                <div className="h-52 flex items-center justify-center text-xs text-slate-400">
+                <div className="h-52 flex items-center justify-center text-xs text-[var(--fg-muted)]">
                   {t("trendEmpty")}
                 </div>
               ) : (
@@ -291,17 +291,22 @@ export function ProjectsTab({
                       margin={{ top: 6, right: 12, left: 0, bottom: 0 }}
                     >
                       <CartesianGrid
+                        vertical={false}
                         strokeDasharray="3 3"
-                        stroke="#94a3b8"
-                        opacity={0.2}
+                        stroke="#a1a1aa"
+                        opacity={0.22}
                       />
                       <XAxis
                         dataKey="bucket"
-                        tick={{ fontSize: 11, fill: "#64748b" }}
+                        tick={{ fontSize: 11, fill: "#71717a" }}
+                        axisLine={false}
+                        tickLine={false}
                       />
                       <YAxis
                         tickFormatter={(v) => formatTokens(Number(v))}
-                        tick={{ fontSize: 11, fill: "#64748b" }}
+                        tick={{ fontSize: 11, fill: "#71717a" }}
+                        axisLine={false}
+                        tickLine={false}
                         width={60}
                       />
                       <Tooltip
@@ -310,10 +315,10 @@ export function ProjectsTab({
                           String(name ?? ""),
                         ]}
                         contentStyle={{
-                          borderRadius: 10,
-                          border: "1px solid #334155",
-                          backgroundColor: "#0f172a",
-                          color: "#f8fafc",
+                          borderRadius: 12,
+                          border: "1px solid #27272a",
+                          backgroundColor: "#111114",
+                          color: "#fafafa",
                           fontSize: 12,
                         }}
                       />
@@ -322,7 +327,7 @@ export function ProjectsTab({
                         dataKey="cacheReadTokens"
                         name={t("legendCacheRead")}
                         stackId="a"
-                        fill="#6366f1"
+                        fill="#3f3f46"
                       />
                       <Bar
                         dataKey="inputTokens"
@@ -334,8 +339,8 @@ export function ProjectsTab({
                         dataKey="outputTokens"
                         name={t("legendOutput")}
                         stackId="a"
-                        fill="#10b981"
-                        radius={[4, 4, 0, 0]}
+                        fill="#14b8a6"
+                        radius={[5, 5, 0, 0]}
                       />
                     </BarChart>
                   </ResponsiveContainer>
@@ -497,19 +502,19 @@ export function ProjectsTab({
 
   return (
     <div className="space-y-4">
-      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+      <div className="bento-card overflow-hidden">
+        <div className="px-5 py-4 border-b border-[var(--border)] flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold">
             {t("projectsTitle", { count: projects.length })}
           </h3>
-          <span className="text-xs text-slate-500 dark:text-slate-400">
+          <span className="text-xs text-[var(--fg-muted)]">
             {t("projectClickHint")}
           </span>
         </div>
 
         <div className="overflow-x-auto">
           <table className="w-full text-sm text-left">
-            <thead className="text-xs text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800">
+            <thead className="text-xs text-[var(--fg-muted)] bg-[var(--surface-muted)]/70 border-b border-[var(--border)]">
               <tr>
                 <SortableTh
                   label={t("colProject")}
@@ -588,10 +593,10 @@ export function ProjectsTab({
                           {p.projectPath}
                         </div>
                       )}
-                      <div className="mt-1.5 h-1.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                      <div className="mt-1.5 h-1.5 w-full rounded-full bg-[var(--surface-muted)] overflow-hidden">
                         <div
-                          className="h-full bg-indigo-500 rounded-full"
-                          style={{ width: `${Math.max(ratio * 100, 1)}%` }}
+                          className="h-full bg-zinc-900 dark:bg-zinc-200 rounded-full"
+                          style={{ width: `${Math.max(ratio * 100, 1.5)}%` }}
                         />
                       </div>
                     </td>
@@ -695,12 +700,14 @@ function StatCard({
   sub: string;
 }) {
   return (
-    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
-      <div className="text-xs text-slate-500 dark:text-slate-400">{label}</div>
-      <div className="text-xl font-bold text-slate-900 dark:text-white tabular-nums mt-1">
+    <div className="bento-card p-4">
+      <div className="text-[11px] font-medium text-[var(--fg-muted)]">{label}</div>
+      <div className="text-xl font-bold tracking-tight tabular-nums mt-1">
         {value}
       </div>
-      <div className="text-xs text-slate-400 mt-1 truncate">{sub}</div>
+      <div className="text-[11px] text-[var(--fg-muted)] mt-1 truncate tabular-nums">
+        {sub}
+      </div>
     </div>
   );
 }

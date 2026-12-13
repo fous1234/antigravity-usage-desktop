@@ -99,24 +99,24 @@ export function SessionsTab({
 
   return (
     <div className="space-y-4">
-      {/* 搜索、项目/模型多维筛选与排序工具栏 */}
-      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 space-y-3">
+      {/* 搜索、项目/模型多维筛选与排序工具栏（Bento 筛选卡） */}
+      <div className="bento-card p-4 space-y-3">
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="relative flex-1 min-w-52 max-w-sm">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <Search className="w-3.5 h-3.5 text-[var(--fg-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={search}
               onChange={(e) => onSearchChange(e.target.value)}
               placeholder={t("sessionsSearchPlaceholder")}
-              className="w-full pl-9 pr-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
+              className="w-full pl-9 pr-3 py-1.5 text-xs rounded-full border border-[var(--border)] bg-[var(--surface-muted)] text-[var(--fg)] focus:outline-none focus:ring-2 focus:ring-zinc-400/40"
             />
           </div>
 
           <select
             value={projectFilter}
             onChange={(e) => setProjectFilter(e.target.value)}
-            className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 max-w-44"
+            className="px-3 py-1.5 text-xs rounded-full border border-[var(--border)] bg-[var(--surface-muted)] text-[var(--fg)] max-w-44"
           >
             <option value="">{t("sessionsFilterAllProjects")}</option>
             {projectOptions.map((p) => (
@@ -129,7 +129,7 @@ export function SessionsTab({
           <select
             value={modelFilter}
             onChange={(e) => setModelFilter(e.target.value)}
-            className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 max-w-48"
+            className="px-3 py-1.5 text-xs rounded-full border border-[var(--border)] bg-[var(--surface-muted)] text-[var(--fg)] max-w-48"
           >
             <option value="">{t("sessionsFilterAllModels")}</option>
             {modelOptions.map((m) => (
@@ -146,30 +146,30 @@ export function SessionsTab({
                 setProjectFilter("");
                 setModelFilter("");
               }}
-              className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1 cursor-pointer"
+              className="px-3 py-1.5 text-xs rounded-full border border-[var(--border)] text-[var(--fg-muted)] hover:text-[var(--fg)] hover:bg-[var(--surface-muted)] flex items-center gap-1 cursor-pointer transition"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               {t("sessionsResetFilter")}
             </button>
           )}
 
-          <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 bg-slate-50 dark:bg-slate-800/60 ml-auto">
+          <div className="inline-flex rounded-full border border-[var(--border)] p-0.5 bg-[var(--surface-muted)] ml-auto">
             <button
               onClick={() => onSortByChange("time")}
-              className={`px-3 py-1 text-xs rounded-md transition cursor-pointer ${
+              className={`px-3 py-1 text-xs rounded-full transition cursor-pointer ${
                 sortBy === "time"
-                  ? "bg-indigo-600 text-white font-medium"
-                  : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
+                  ? "bg-[var(--surface)] text-[var(--fg)] font-medium shadow-xs"
+                  : "text-[var(--fg-muted)] hover:text-[var(--fg)]"
               }`}
             >
               {t("sortByTime")}
             </button>
             <button
               onClick={() => onSortByChange("tokens")}
-              className={`px-3 py-1 text-xs rounded-md transition cursor-pointer ${
+              className={`px-3 py-1 text-xs rounded-full transition cursor-pointer ${
                 sortBy === "tokens"
-                  ? "bg-indigo-600 text-white font-medium"
-                  : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
+                  ? "bg-[var(--surface)] text-[var(--fg)] font-medium shadow-xs"
+                  : "text-[var(--fg-muted)] hover:text-[var(--fg)]"
               }`}
             >
               {t("sortByTokens")}
@@ -177,20 +177,30 @@ export function SessionsTab({
           </div>
         </div>
 
-        {/* 筛选结果摘要条 */}
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400 pt-1 border-t border-slate-100 dark:border-slate-800">
-          <div className="tabular-nums">
-            {t("sessionsFilterSummary", {
-              count: formatExact(filteredSessions.length),
-              tokens: formatTokens(filteredTotals.totalTokens),
-            })}
-            {showEstimatedCost && ` · ${formatUsd(filteredTotals.totalCost)}`}
+        {/* 筛选结果摘要胶囊（左侧竖条层次） */}
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--fg-muted)] pt-2.5 border-t border-[var(--border-subtle)]">
+          <div className="flex flex-wrap items-center gap-2 tabular-nums">
+            <span className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-[var(--surface-muted)] border border-[var(--border)]">
+              <span className="w-0.5 h-3.5 rounded-full bg-zinc-900 dark:bg-zinc-200" />
+              <span>
+                {t("sessionsFilterSummary", {
+                  count: formatExact(filteredSessions.length),
+                  tokens: formatTokens(filteredTotals.totalTokens),
+                })}
+              </span>
+            </span>
+            {showEstimatedCost && (
+              <span className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-[var(--surface-muted)] border border-[var(--border)] font-medium text-[var(--fg)]">
+                <span className="w-0.5 h-3.5 rounded-full bg-amber-500" />
+                <span>{formatUsd(filteredTotals.totalCost)}</span>
+              </span>
+            )}
           </div>
           <div className="flex items-center gap-2">
             <select
               value={pageSize}
               onChange={(e) => setPageSize(Number(e.target.value))}
-              className="px-2 py-1 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300"
+              className="px-2.5 py-1 text-xs rounded-full border border-[var(--border)] bg-[var(--surface-muted)] text-[var(--fg)]"
             >
               {[20, 50, 100].map((size) => (
                 <option key={size} value={size}>
@@ -204,7 +214,7 @@ export function SessionsTab({
 
       {/* 会话列表 */}
       {filteredSessions.length === 0 ? (
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-10 text-center text-slate-500">
+        <div className="bento-card p-12 text-center text-sm text-[var(--fg-muted)]">
           {t("sessionsEmpty")}
         </div>
       ) : (
@@ -216,7 +226,7 @@ export function SessionsTab({
             return (
               <div
                 key={s.conversationId}
-                className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden"
+                className="bento-card overflow-hidden"
               >
                 <div
                   onClick={() => hasChildren && toggle(s.conversationId)}
@@ -413,7 +423,7 @@ export function SessionsTab({
           })}
 
           {totalPages > 1 && (
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 text-xs text-slate-500 dark:text-slate-400">
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 text-xs text-[var(--fg-muted)]">
               <span className="tabular-nums">
                 {t("paginationPageInfo", {
                   page: safePage,
@@ -425,14 +435,14 @@ export function SessionsTab({
                 <button
                   disabled={safePage <= 1}
                   onClick={() => setPage((p) => Math.max(1, p - 1))}
-                  className="px-3 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 disabled:opacity-40 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer disabled:cursor-not-allowed"
+                  className="px-3.5 py-1 rounded-full border border-[var(--border)] bg-[var(--surface)] disabled:opacity-40 hover:bg-[var(--surface-muted)] cursor-pointer disabled:cursor-not-allowed transition"
                 >
                   {t("paginationPrev")}
                 </button>
                 <button
                   disabled={safePage >= totalPages}
                   onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                  className="px-3 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 disabled:opacity-40 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer disabled:cursor-not-allowed"
+                  className="px-3.5 py-1 rounded-full border border-[var(--border)] bg-[var(--surface)] disabled:opacity-40 hover:bg-[var(--surface-muted)] cursor-pointer disabled:cursor-not-allowed transition"
                 >
                   {t("paginationNext")}
                 </button>

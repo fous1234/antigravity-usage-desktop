@@ -12,9 +12,12 @@ import {
   Download,
   FolderGit2,
   ListTree,
+  PanelLeftClose,
+  PanelLeftOpen,
   RefreshCw,
   Settings,
   ShieldCheck,
+  SlidersHorizontal,
 } from "lucide-react";
 import {
   api,
@@ -95,8 +98,28 @@ function AppShell({
     null,
   );
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [datePopoverOpen, setDatePopoverOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("ag_sidebar_collapsed") === "1";
+    } catch {
+      return false;
+    }
+  });
   const [exportNotice, setExportNotice] = useState<string | null>(null);
   const [drawerSessionId, setDrawerSessionId] = useState<string | null>(null);
+
+  const toggleSidebar = () => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("ag_sidebar_collapsed", next ? "1" : "0");
+      } catch {
+        // 忽略无存储权限环境
+      }
+      return next;
+    });
+  };
 
   // 软件自动更新状态（仅向本仓库 GitHub Releases 拉取带签名的 latest.json）
   const [pendingUpdate, setPendingUpdate] = useState<Update | null>(null);
@@ -335,181 +358,338 @@ function AppShell({
 
   const showEstimatedCost = settingsRes?.settings.showEstimatedCost ?? true;
 
-  const navItems: { id: TabId; label: string; icon: typeof BarChart3 }[] = [
+  const analyticsNav: { id: TabId; label: string; icon: typeof BarChart3 }[] = [
     { id: "overview", label: t("navOverview"), icon: BarChart3 },
     { id: "billing", label: t("navBilling"), icon: CalendarDays },
     { id: "projects", label: t("navProjects"), icon: FolderGit2 },
     { id: "models", label: t("navModels"), icon: Cpu },
     { id: "sessions", label: t("navSessions"), icon: ListTree },
+  ];
+  const systemNav: { id: TabId; label: string; icon: typeof BarChart3 }[] = [
     { id: "settings", label: t("navSettings"), icon: Settings },
   ];
+  const allNav = [...analyticsNav, ...systemNav];
+  const activeCustomLabel =
+    preset === "custom" && (customStart || customEnd)
+      ? `${customStart || "..."} ~ ${customEnd || "..."}`
+      : t("presetCustom");
 
   return (
-    <div className="min-h-screen flex bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
-      {/* 左侧导航栏 */}
-      <aside className="w-56 shrink-0 border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col justify-between p-4">
-        <div>
-          <div className="px-2 mb-6">
-            <div className="text-base font-bold tracking-tight text-slate-900 dark:text-white">
-              Antigravity Usage
+    <div className="h-screen overflow-hidden flex bg-[var(--canvas)] text-[var(--fg)]">
+      {/* 左侧可折叠分组导航栏（Inset 风格） */}
+      <aside
+        className={`${
+          sidebarCollapsed ? "w-[68px]" : "w-56"
+        } shrink-0 flex flex-col justify-between py-4 px-2.5 transition-[width] duration-200 select-none`}
+      >
+        <div className="space-y-5">
+          {/* 品牌头部 */}
+          <div
+            className={`flex items-center ${
+              sidebarCollapsed ? "justify-center px-0" : "gap-2.5 px-2.5"
+            }`}
+          >
+            <div className="w-8 h-8 rounded-xl bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-950 flex items-center justify-center font-bold text-xs tracking-tight shrink-0 shadow-xs">
+              AG
             </div>
-            <div className="text-[11px] text-slate-400 mt-0.5 flex items-center gap-1">
-              <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
-              {t("appBadge")}
-            </div>
+            {!sidebarCollapsed && (
+              <div className="min-w-0">
+                <div className="text-sm font-semibold tracking-tight truncate">
+                  Antigravity Usage
+                </div>
+                <div className="text-[10px] text-[var(--fg-muted)] flex items-center gap-1 truncate">
+                  <ShieldCheck className="w-3 h-3 text-emerald-500 shrink-0" />
+                  <span className="truncate">{t("appBadge")}</span>
+                </div>
+              </div>
+            )}
           </div>
 
-          <nav className="space-y-1">
-            {navItems.map((item) => {
-              const Icon = item.icon;
-              const active = tab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  onClick={() => setTab(item.id)}
-                  className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition cursor-pointer ${
-                    active
-                      ? "bg-indigo-50 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 font-medium"
-                      : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-slate-200"
-                  }`}
-                >
-                  <Icon className="w-4 h-4" />
-                  {item.label}
-                </button>
-              );
-            })}
-          </nav>
+          {/* 数据洞察分组 */}
+          <div>
+            {!sidebarCollapsed && (
+              <div className="px-2.5 mb-1.5 text-[11px] font-medium uppercase tracking-wider text-[var(--fg-muted)]/75">
+                {t("navGroupAnalytics")}
+              </div>
+            )}
+            <nav className="space-y-0.5">
+              {analyticsNav.map((item) => {
+                const Icon = item.icon;
+                const active = tab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    title={sidebarCollapsed ? item.label : undefined}
+                    onClick={() => setTab(item.id)}
+                    className={`w-full flex items-center ${
+                      sidebarCollapsed
+                        ? "justify-center px-0 py-2"
+                        : "gap-2.5 px-2.5 py-2"
+                    } rounded-xl text-[13px] transition cursor-pointer ${
+                      active
+                        ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-950 font-medium shadow-xs"
+                        : "text-[var(--fg-muted)] hover:bg-zinc-200/60 dark:hover:bg-zinc-800/70 hover:text-[var(--fg)]"
+                    }`}
+                  >
+                    <Icon className="w-4 h-4 shrink-0" />
+                    {!sidebarCollapsed && (
+                      <span className="truncate">{item.label}</span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+          </div>
+
+          {/* 系统分组 */}
+          <div>
+            {!sidebarCollapsed && (
+              <div className="px-2.5 mb-1.5 text-[11px] font-medium uppercase tracking-wider text-[var(--fg-muted)]/75">
+                {t("navGroupSystem")}
+              </div>
+            )}
+            <nav className="space-y-0.5">
+              {systemNav.map((item) => {
+                const Icon = item.icon;
+                const active = tab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    title={sidebarCollapsed ? item.label : undefined}
+                    onClick={() => setTab(item.id)}
+                    className={`w-full flex items-center ${
+                      sidebarCollapsed
+                        ? "justify-center px-0 py-2"
+                        : "gap-2.5 px-2.5 py-2"
+                    } rounded-xl text-[13px] transition cursor-pointer ${
+                      active
+                        ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-950 font-medium shadow-xs"
+                        : "text-[var(--fg-muted)] hover:bg-zinc-200/60 dark:hover:bg-zinc-800/70 hover:text-[var(--fg)]"
+                    }`}
+                  >
+                    <Icon className="w-4 h-4 shrink-0" />
+                    {!sidebarCollapsed && (
+                      <span className="truncate">{item.label}</span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+          </div>
         </div>
 
         {/* 底部同步状态摘要 */}
-        <div className="pt-4 border-t border-slate-100 dark:border-slate-800 text-[11px] text-slate-400 space-y-1 px-2">
+        <div
+          className={`pt-3 border-t border-[var(--border)] text-[11px] text-[var(--fg-muted)] space-y-1 ${
+            sidebarCollapsed ? "flex flex-col items-center px-0" : "px-2.5"
+          }`}
+        >
           {settingsRes?.settings.autoWatchEnabled && (
-            <div className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400 mb-1">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-              {t("watchingStatus")}
+            <div
+              className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400"
+              title={t("watchingStatus")}
+            >
+              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+              {!sidebarCollapsed && (
+                <span className="truncate">{t("watchingStatus")}</span>
+              )}
             </div>
           )}
-          {syncInfo ? (
-            <>
-              <div>
-                {t("syncIndexed", {
-                  total: syncInfo.totalFiles,
-                  ms: syncInfo.elapsedMs,
-                })}
-              </div>
-              <div>
-                {t("syncDetail", {
-                  parsed: syncInfo.parsedFiles,
-                  skipped: syncInfo.skippedFiles,
-                })}
-              </div>
-              {syncInfo.skippedBadLines > 0 && (
-                <div className="text-amber-500">
-                  {t("syncBadLines", { count: syncInfo.skippedBadLines })}
+          {!sidebarCollapsed &&
+            (syncInfo ? (
+              <>
+                <div className="tabular-nums truncate">
+                  {t("syncIndexed", {
+                    total: syncInfo.totalFiles,
+                    ms: syncInfo.elapsedMs,
+                  })}
                 </div>
-              )}
-            </>
-          ) : (
-            <div>{t("syncInitializing")}</div>
-          )}
+                <div className="tabular-nums truncate opacity-80">
+                  {t("syncDetail", {
+                    parsed: syncInfo.parsedFiles,
+                    skipped: syncInfo.skippedFiles,
+                  })}
+                </div>
+                {syncInfo.skippedBadLines > 0 && (
+                  <div className="text-amber-600 dark:text-amber-400 truncate">
+                    {t("syncBadLines", { count: syncInfo.skippedBadLines })}
+                  </div>
+                )}
+              </>
+            ) : (
+              <div>{t("syncInitializing")}</div>
+            ))}
         </div>
       </aside>
 
-      {/* 右侧主内容区 */}
-      <main className="flex-1 flex flex-col min-w-0">
-        {/* 顶部工具栏 */}
-        <header className="sticky top-0 z-10 border-b border-slate-200 dark:border-slate-800 bg-white/85 dark:bg-slate-900/85 backdrop-blur px-6 py-3.5 flex flex-wrap items-center justify-between gap-3">
-          <h1 className="text-base font-semibold text-slate-900 dark:text-white">
-            {navItems.find((n) => n.id === tab)?.label}
-          </h1>
+      {/* 右侧圆角悬浮主工作区（Inset Panel） */}
+      <main className="flex-1 flex flex-col min-w-0 my-2 mr-2 rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-xs overflow-hidden">
+        {/* 顶部粘性工具栏 */}
+        <header className="h-14 shrink-0 border-b border-[var(--border)] bg-[var(--surface)]/90 backdrop-blur px-5 flex items-center justify-between gap-3 z-20">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              onClick={toggleSidebar}
+              title={t("sidebarToggle")}
+              className="p-1.5 rounded-lg text-[var(--fg-muted)] hover:text-[var(--fg)] hover:bg-[var(--surface-muted)] transition cursor-pointer shrink-0"
+            >
+              {sidebarCollapsed ? (
+                <PanelLeftOpen className="w-4 h-4" />
+              ) : (
+                <PanelLeftClose className="w-4 h-4" />
+              )}
+            </button>
+            <div className="h-4 w-px bg-[var(--border)]" />
+            <h1 className="text-[15px] font-semibold tracking-tight truncate">
+              {allNav.find((n) => n.id === tab)?.label}
+            </h1>
+          </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex items-center gap-2">
             {tab !== "settings" && (
               <>
-                <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 bg-slate-50 dark:bg-slate-800/60">
-                  {(
-                    [
-                      ["today", t("presetToday")],
-                      ["7d", t("preset7d")],
-                      ["14d", t("preset14d")],
-                      ["30d", t("preset30d")],
-                      ["all", t("presetAll")],
-                      ["custom", t("presetCustom")],
-                    ] as [DatePreset, string][]
-                  ).map(([p, label]) => (
-                    <button
-                      key={p}
-                      onClick={() => setPreset(p)}
-                      className={`px-2.5 py-1 text-xs rounded-md transition cursor-pointer ${
-                        preset === p
-                          ? "bg-white dark:bg-slate-700 text-slate-900 dark:text-white font-medium shadow-xs"
-                          : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-
-                {preset === "custom" && (
-                  <div className="flex items-center gap-1.5 text-xs">
-                    <input
-                      type="date"
-                      value={customStart}
-                      onChange={(e) => setCustomStart(e.target.value)}
-                      className="px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-                    />
-                    <span className="text-slate-400">{t("dateTo")}</span>
-                    <input
-                      type="date"
-                      value={customEnd}
-                      onChange={(e) => setCustomEnd(e.target.value)}
-                      className="px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-                    />
+                {/* 胶囊分段日期预设 + 自定义弹层 */}
+                <div className="relative flex items-center">
+                  <div className="inline-flex items-center rounded-full border border-[var(--border)] p-0.5 bg-[var(--surface-muted)]">
+                    {(
+                      [
+                        ["today", t("presetToday")],
+                        ["7d", t("preset7d")],
+                        ["14d", t("preset14d")],
+                        ["30d", t("preset30d")],
+                        ["all", t("presetAll")],
+                      ] as [DatePreset, string][]
+                    ).map(([p, label]) => (
+                      <button
+                        key={p}
+                        onClick={() => {
+                          setPreset(p);
+                          setDatePopoverOpen(false);
+                        }}
+                        className={`px-2.5 py-1 text-xs rounded-full transition cursor-pointer ${
+                          preset === p
+                            ? "bg-[var(--surface)] text-[var(--fg)] font-medium shadow-xs"
+                            : "text-[var(--fg-muted)] hover:text-[var(--fg)]"
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
                     <button
                       onClick={() => {
-                        setCustomStart("");
-                        setCustomEnd("");
-                        setPreset("30d");
+                        setPreset("custom");
+                        setDatePopoverOpen((v) => !v);
                       }}
-                      className="px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
+                      className={`px-2.5 py-1 text-xs rounded-full transition cursor-pointer flex items-center gap-1 ${
+                        preset === "custom"
+                          ? "bg-[var(--surface)] text-[var(--fg)] font-medium shadow-xs"
+                          : "text-[var(--fg-muted)] hover:text-[var(--fg)]"
+                      }`}
                     >
-                      {t("dateRangeReset")}
+                      <SlidersHorizontal className="w-3 h-3" />
+                      <span className="max-w-36 truncate">
+                        {activeCustomLabel}
+                      </span>
                     </button>
                   </div>
-                )}
+
+                  {/* 自定义日期区间弹层 */}
+                  {datePopoverOpen && (
+                    <div className="absolute right-0 top-10 w-72 rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-xl p-4 z-30 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-semibold">
+                          {t("datePickerTitle")}
+                        </span>
+                        <button
+                          onClick={() => setDatePopoverOpen(false)}
+                          className="text-[11px] text-[var(--fg-muted)] hover:text-[var(--fg)] cursor-pointer"
+                        >
+                          {t("close")}
+                        </button>
+                      </div>
+                      <div className="space-y-2 text-xs">
+                        <label className="block space-y-1">
+                          <span className="text-[11px] text-[var(--fg-muted)]">
+                            {t("datePickerStart")}
+                          </span>
+                          <input
+                            type="date"
+                            value={customStart}
+                            onChange={(e) => {
+                              setPreset("custom");
+                              setCustomStart(e.target.value);
+                            }}
+                            className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] text-xs"
+                          />
+                        </label>
+                        <label className="block space-y-1">
+                          <span className="text-[11px] text-[var(--fg-muted)]">
+                            {t("datePickerEnd")}
+                          </span>
+                          <input
+                            type="date"
+                            value={customEnd}
+                            onChange={(e) => {
+                              setPreset("custom");
+                              setCustomEnd(e.target.value);
+                            }}
+                            className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] text-xs"
+                          />
+                        </label>
+                      </div>
+                      <div className="flex items-center justify-between pt-2 border-t border-[var(--border)]">
+                        <button
+                          onClick={() => {
+                            setCustomStart("");
+                            setCustomEnd("");
+                            setPreset("30d");
+                            setDatePopoverOpen(false);
+                          }}
+                          className="px-2.5 py-1 text-xs rounded-full border border-[var(--border)] text-[var(--fg-muted)] hover:text-[var(--fg)] cursor-pointer"
+                        >
+                          {t("dateRangeReset")}
+                        </button>
+                        <button
+                          onClick={() => setDatePopoverOpen(false)}
+                          className="px-3.5 py-1 text-xs font-medium rounded-full bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-950 cursor-pointer"
+                        >
+                          {t("datePickerApply")}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
 
                 <div className="relative">
                   <button
                     onClick={() => setExportMenuOpen((v) => !v)}
-                    className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1.5 cursor-pointer"
+                    className="px-3 py-1.5 text-xs font-medium rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--fg)] hover:bg-[var(--surface-muted)] flex items-center gap-1.5 cursor-pointer transition"
                   >
                     <Download className="w-3.5 h-3.5" />
                     {t("exportReport")}
                   </button>
                   {exportMenuOpen && (
-                    <div className="absolute right-0 mt-1.5 w-52 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg py-1 z-20 text-xs">
+                    <div className="absolute right-0 mt-1.5 w-52 rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-xl py-1.5 z-30 text-xs">
                       <button
                         onClick={() => handleExport("markdown")}
-                        className="w-full text-left px-3 py-2 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                        className="w-full text-left px-3.5 py-2 hover:bg-[var(--surface-muted)] cursor-pointer"
                       >
                         {t("exportMarkdown")}
                       </button>
                       <button
                         onClick={() => handleExport("csv-sessions")}
-                        className="w-full text-left px-3 py-2 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                        className="w-full text-left px-3.5 py-2 hover:bg-[var(--surface-muted)] cursor-pointer"
                       >
                         {t("exportCsvSessions")}
                       </button>
                       <button
                         onClick={() => handleExport("csv-projects")}
-                        className="w-full text-left px-3 py-2 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                        className="w-full text-left px-3.5 py-2 hover:bg-[var(--surface-muted)] cursor-pointer"
                       >
                         {t("exportCsvProjects")}
                       </button>
                       <button
                         onClick={() => handleExport("csv-models")}
-                        className="w-full text-left px-3 py-2 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                        className="w-full text-left px-3.5 py-2 hover:bg-[var(--surface-muted)] cursor-pointer"
                       >
                         {t("exportCsvModels")}
                       </button>
@@ -522,7 +702,7 @@ function AppShell({
             <button
               disabled={loading}
               onClick={() => runSync(false)}
-              className="px-3 py-1.5 text-xs font-medium rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50 flex items-center gap-1.5 cursor-pointer"
+              className="px-3.5 py-1.5 text-xs font-medium rounded-full bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200 disabled:opacity-50 flex items-center gap-1.5 cursor-pointer transition shadow-xs"
             >
               <RefreshCw
                 className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`}
@@ -662,6 +842,8 @@ function AppShell({
               granularity={granularity}
               onGranularityChange={setGranularity}
               showEstimatedCost={showEstimatedCost}
+              budgetStatus={budgetStatus}
+              onGoSettings={() => setTab("settings")}
             />
           )}
           {tab === "billing" && (
@@ -715,7 +897,7 @@ function AppShell({
                 }
               }}
               onForceRebuild={() => runSync(true)}
-              appVersion="0.3.0"
+              appVersion="0.4.0"
               updateChecking={updateChecking}
               updateInstalling={updateInstalling}
               updateAvailableVersion={pendingUpdate?.version ?? null}
