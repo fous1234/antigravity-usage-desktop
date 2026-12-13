@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
+  ArrowUpCircle,
   CheckCircle2,
   FolderOpen,
   Plus,
+  RefreshCw,
   RotateCcw,
   Save,
   ShieldCheck,
@@ -24,6 +26,13 @@ interface Props {
   onLanguagePreview: (lang: AppLanguage) => void;
   onSaved: (res: SettingsResponse, resyncNeeded: boolean) => void;
   onForceRebuild: () => void;
+  appVersion: string;
+  updateChecking: boolean;
+  updateInstalling: boolean;
+  updateAvailableVersion: string | null;
+  updateStatusMsg: string | null;
+  onCheckUpdate: () => void;
+  onInstallUpdate: () => void;
 }
 
 export function SettingsTab({
@@ -31,6 +40,13 @@ export function SettingsTab({
   onLanguagePreview,
   onSaved,
   onForceRebuild,
+  appVersion,
+  updateChecking,
+  updateInstalling,
+  updateAvailableVersion,
+  updateStatusMsg,
+  onCheckUpdate,
+  onInstallUpdate,
 }: Props) {
   const { t } = useI18n();
   const [draft, setDraft] = useState<AppSettings | null>(null);
@@ -611,6 +627,72 @@ export function SettingsTab({
               ))}
             </tbody>
           </table>
+        </div>
+      </div>
+
+      {/* 关于与软件更新 */}
+      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+              {t("updateSectionTitle")}
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              {t("updateSectionDesc")}
+            </p>
+          </div>
+          <span className="text-xs font-mono px-2 py-1 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+            {t("updateCurrentVersion")}: v{appVersion}
+          </span>
+        </div>
+
+        <div className="flex items-center justify-between gap-4 pt-2 border-t border-slate-100 dark:border-slate-800">
+          <div>
+            <div className="text-sm text-slate-800 dark:text-slate-200">
+              {t("updateAutoCheck")}
+            </div>
+            <div className="text-xs text-slate-500">
+              {t("updateAutoCheckDesc")}
+            </div>
+          </div>
+          <input
+            type="checkbox"
+            checked={draft.autoCheckUpdates}
+            onChange={(e) =>
+              setDraft({ ...draft, autoCheckUpdates: e.target.checked })
+            }
+            className="w-4 h-4 accent-indigo-600 cursor-pointer"
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-slate-100 dark:border-slate-800">
+          <button
+            disabled={updateChecking || updateInstalling}
+            onClick={onCheckUpdate}
+            className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+          >
+            <RefreshCw
+              className={`w-3.5 h-3.5 ${updateChecking ? "animate-spin" : ""}`}
+            />
+            {updateChecking ? t("btnCheckingUpdate") : t("btnCheckUpdate")}
+          </button>
+
+          {updateAvailableVersion && (
+            <button
+              disabled={updateInstalling}
+              onClick={onInstallUpdate}
+              className="px-3 py-1.5 text-xs font-medium rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              <ArrowUpCircle className="w-3.5 h-3.5" />
+              {t("btnInstallUpdate")} (v{updateAvailableVersion})
+            </button>
+          )}
+
+          {updateStatusMsg && (
+            <span className="text-xs text-slate-600 dark:text-slate-300">
+              {updateStatusMsg}
+            </span>
+          )}
         </div>
       </div>
 

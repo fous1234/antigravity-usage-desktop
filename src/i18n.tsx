@@ -117,10 +117,10 @@ const zhCN = {
   sessionUnitCache: "缓存 {rate}",
 
   // 设置页
-  privacyTitle: "纯本地离线架构 · 零账号风控",
+  privacyTitle: "本地优先架构 · 零账号风控",
   privacyBodyBefore: "本应用仅以只读方式读取本地磁盘上的",
   privacyBodyMid: "与",
-  privacyBodyAfter: "，不发起任何网络请求，不读取 Google 账号凭据或登录态，不向 Antigravity 目录写入任何文件。",
+  privacyBodyAfter: "，绝不上传任何本地日志或遥测数据，不读取 Google 账号凭据或登录态，不向 Antigravity 目录写入任何文件。唯一可选外联仅限向本仓库 GitHub Releases 拉取带 Ed25519 签名的版本清单。",
   dataDirTitle: "Antigravity 数据目录",
   dataDirDefault: "默认自动探测：{path}",
   dataDirPlaceholder: "留空则自动使用默认目录（{path}）",
@@ -200,6 +200,22 @@ const zhCN = {
   drawerTurnSeq: "第 {n} 轮",
   drawerTurnTools: "工具调用",
   drawerNoTools: "无工具调用",
+
+  // 软件更新
+  updateSectionTitle: "关于与软件更新",
+  updateSectionDesc: "仅向本仓库 GitHub Releases 拉取经 Ed25519 签名验证的更新清单，零遥测、可随时关闭自动检查",
+  updateCurrentVersion: "当前版本",
+  updateAutoCheck: "启动时自动静默检查更新",
+  updateAutoCheckDesc: "离线或网络不可达时静默跳过，绝不弹窗打扰",
+  btnCheckUpdate: "立即检查更新",
+  btnCheckingUpdate: "正在检查...",
+  updateUpToDate: "当前已是最新版本",
+  updateAvailableBanner: "发现新版本 v{version}，点击立即下载校验并重启升级",
+  updateDownloading: "正在下载更新（{pct}%）...",
+  updateInstalling: "正在校验签名并安装重启...",
+  btnInstallUpdate: "立即更新并重启",
+  updateCheckFailed: "检查更新失败（请确认网络可访问 GitHub）：{err}",
+  updateInstallFailed: "更新安装失败：{err}",
 } as const;
 
 export type I18nKey = keyof typeof zhCN;
@@ -312,10 +328,10 @@ const enUS: Record<I18nKey, string> = {
   sessionUnitTotal: "Total {val}",
   sessionUnitCache: "Cache {rate}",
 
-  privacyTitle: "100% Local Offline · Zero Account Risk",
+  privacyTitle: "Local-First Architecture · Zero Account Risk",
   privacyBodyBefore: "Read-only access to local",
   privacyBodyMid: "and",
-  privacyBodyAfter: ". Zero network requests, no Google credentials accessed, and nothing written to your Antigravity directory.",
+  privacyBodyAfter: ". Zero telemetry, no Google credentials accessed, and nothing written to your Antigravity directory. The only optional network request is checking signed release metadata from this repository's GitHub Releases.",
   dataDirTitle: "Antigravity Data Directory",
   dataDirDefault: "Auto-detected default: {path}",
   dataDirPlaceholder: "Leave blank to use default ({path})",
@@ -395,6 +411,22 @@ const enUS: Record<I18nKey, string> = {
   drawerTurnSeq: "Turn #{n}",
   drawerTurnTools: "Tools",
   drawerNoTools: "No tool calls",
+
+  // Software updates
+  updateSectionTitle: "About & Software Updates",
+  updateSectionDesc: "Checks Ed25519-signed release metadata from this repo's GitHub Releases only — zero telemetry and can be disabled anytime",
+  updateCurrentVersion: "Current Version",
+  updateAutoCheck: "Check for updates silently on startup",
+  updateAutoCheckDesc: "Fails silently when offline so your workflow is never interrupted",
+  btnCheckUpdate: "Check Now",
+  btnCheckingUpdate: "Checking...",
+  updateUpToDate: "You are on the latest version",
+  updateAvailableBanner: "New version v{version} is available — click to download, verify & restart",
+  updateDownloading: "Downloading update ({pct}%)...",
+  updateInstalling: "Verifying signature & restarting...",
+  btnInstallUpdate: "Update & Restart",
+  updateCheckFailed: "Update check failed (ensure GitHub is reachable): {err}",
+  updateInstallFailed: "Update install failed: {err}",
 };
 
 interface I18nContextValue {

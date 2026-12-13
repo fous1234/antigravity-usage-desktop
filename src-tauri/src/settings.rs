@@ -63,6 +63,7 @@ impl Default for AppSettings {
             auto_watch_enabled: true,
             launch_at_login: false,
             start_minimized: true,
+            auto_check_updates: true,
             budget: crate::models::BudgetSettings::default(),
             model_pricing: default_model_pricing(),
         }

@@ -555,6 +555,7 @@ fn v03_settings_backward_compat_and_tray_tooltip_formatting() {
     let parsed: AppSettings = serde_json::from_str(v02_json).unwrap();
     assert!(!parsed.launch_at_login, "旧版设置反序列化后开机自启应默认关闭");
     assert!(parsed.start_minimized, "旧版设置反序列化后自启静默最小化应默认开启");
+    assert!(parsed.auto_check_updates, "旧版设置反序列化后启动自动检查更新应默认开启");
 
     // 托盘悬浮摘要：中文 + 显示费用 + 日预算正常进度
     let daily_warn = BudgetPeriodStatus {

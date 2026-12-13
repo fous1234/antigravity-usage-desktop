@@ -60,10 +60,11 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         with:
           tagName: v__VERSION__
           releaseName: "Antigravity Usage Desktop v__VERSION__"
-          releaseBody: "Pure local offline Google Antigravity token usage tracker. Download the installer for your OS below."
+          releaseBody: "Local-first Google Antigravity token usage tracker. Download the installer for your OS below (signed artifacts included for in-app auto-update)."
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}

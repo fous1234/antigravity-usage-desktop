@@ -7,16 +7,15 @@
 
 ## 核心特性 / Features
 
-- **100% 纯本地离线 · 零风控（Zero Network & Zero Account Risk）**：仅以只读模式读取本地 `~/.gemini/antigravity/brain/<uuid>/.system_generated/logs/transcript.jsonl` 与 WAL 模式 `conversation_summaries.db`，绝不发起网络请求、绝不接触 Google 账号凭据或登录态。
-- **四维可视化看板**：
+- **本地优先 · 零账号风控（Local-First & Zero Account Risk）**：仅以只读模式读取本地 `~/.gemini/antigravity/brain/<uuid>/.system_generated/logs/transcript.jsonl` 与 WAL 模式 `conversation_summaries.db`，绝不上传任何日志或遥测数据、绝不接触 Google 账号凭据或登录态。唯一可选外联仅限向本仓库 GitHub Releases 拉取带 Ed25519 签名的 `latest.json`（可在设置中一键关闭）。
+- **四维可视化看板与深度下钻**：
   - **总览看板（Overview）**：总 Token、总输入/缓存命中率、输出 Token、参考估算费用与按本机时区切分的日/周/月堆叠趋势图。
-  - **按项目（Projects）**：按工作区自动聚合消耗排行，子智能体与侧边追问自动归入所属项目。
+  - **按项目（Projects）**：支持 6 列多维度升降序排序，点击任意项目可下钻查看独立趋势图与关联会话列表。
   - **按模型（Models）**：按模型统计调用次数、Token 占比、缓存命中率与离线单价估算。
-  - **会话明细（Sessions）**：按根主会话折叠聚合，支持展开查看每个子智能体与侧边追问明细，支持关键词搜索与排序。
-- **后台实时监听与系统托盘（File Watcher & System Tray）**：基于 `notify` 的 1.5s 防抖只读监听，新对话落盘后自动增量同步并静默刷新看板；支持关闭窗口最小化到系统托盘与托盘右键快捷操作。
-- **本地预算软上限提醒（Soft Budget Alerts）**：支持分别配置每日/每月 Token 或参考费用上限，达到 80% 黄色预警、100% 红色超限，并支持同周期去重的系统原生桌面通知。
-- **统计报告导出（CSV & Markdown Export）**：一键导出带 UTF-8 BOM（Excel 双击无乱码）的会话/项目/模型 CSV 表格，以及结构化 Markdown 统计报告。
-- **中英文双语与浅/深色主题**：支持简体中文（`zh-CN`）与英文（`en-US`）即时切换（含系统托盘菜单热更新），支持跟随系统 / 浅色 / 深色主题。
+  - **会话明细（Sessions）**：按根主会话折叠聚合，支持点开侧边抽屉查看逐轮调用时间线与工具名称（绝不读取/显示对话正文），并支持一键在文件管理器中定位原始 `transcript.jsonl`。
+- **桌面常驻体验（Desktop Resident Polish）**：支持单实例唤醒已有窗口、后台 `notify` 1.5s 防抖实时监听、动态系统托盘悬浮今日摘要、关闭最小化到托盘，以及开机自启动（含静默隐藏到托盘选项）。
+- **本地预算软上限提醒与报告导出**：支持日/月双周期 80%/100% 预警横幅与去重系统通知；支持一键导出带 UTF-8 BOM 的 CSV 与结构化 Markdown 报告。
+- **签名自动更新、双语与跨平台**：内置 `tauri-plugin-updater` 签名检查与一键重启升级；支持简体中文 / 英文即时切换与跟随系统 / 浅色 / 深色主题。
 
 ---
 
