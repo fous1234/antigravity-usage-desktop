@@ -12,12 +12,14 @@ import {
   Download,
   FolderGit2,
   ListTree,
+  Moon,
   PanelLeftClose,
   PanelLeftOpen,
   RefreshCw,
   Settings,
   ShieldCheck,
   SlidersHorizontal,
+  Sun,
 } from "lucide-react";
 import {
   api,
@@ -136,6 +138,8 @@ function AppShell({
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [themePreview, setThemePreview] = useState<string | null>(null);
+  const [isDarkActive, setIsDarkActive] = useState(false);
 
   const getRange = useCallback(() => {
     if (preset === "custom") {
@@ -147,18 +151,35 @@ function AppShell({
     return computePresetRange(preset);
   }, [preset, customStart, customEnd]);
 
-  // 应用主题（跟随系统 / 浅色 / 深色）
+  // 应用主题（跟随系统 / 浅色 / 深色，支持设置页与顶栏即时切换）
   useEffect(() => {
-    const theme = settingsRes?.settings.theme ?? "system";
+    const theme = themePreview ?? settingsRes?.settings.theme ?? "system";
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
     const apply = () => {
       const dark = theme === "dark" || (theme === "system" && mq.matches);
       document.documentElement.classList.toggle("dark", dark);
+      setIsDarkActive(dark);
     };
     apply();
     mq.addEventListener("change", apply);
     return () => mq.removeEventListener("change", apply);
-  }, [settingsRes?.settings.theme]);
+  }, [themePreview, settingsRes?.settings.theme]);
+
+  const handleQuickToggleTheme = useCallback(async () => {
+    const nextTheme = isDarkActive ? "light" : "dark";
+    setThemePreview(nextTheme);
+    if (!settingsRes) return;
+    try {
+      const saved = await api.saveSettings({
+        ...settingsRes.settings,
+        theme: nextTheme,
+      });
+      setSettingsRes(saved);
+      setThemePreview(null);
+    } catch {
+      // 持久化失败时仍保留当前会话的即时预览态
+    }
+  }, [isDarkActive, settingsRes]);
 
   const handleCheckUpdate = useCallback(
     async (silent: boolean) => {
@@ -706,6 +727,28 @@ function AppShell({
             )}
 
             <button
+              type="button"
+              onClick={handleQuickToggleTheme}
+              title={
+                isDarkActive
+                  ? t("themeSwitchToLight")
+                  : t("themeSwitchToDark")
+              }
+              aria-label={
+                isDarkActive
+                  ? t("themeSwitchToLight")
+                  : t("themeSwitchToDark")
+              }
+              className="w-8 h-8 rounded-full border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-muted)] text-[var(--fg)] flex items-center justify-center cursor-pointer transition"
+            >
+              {isDarkActive ? (
+                <Sun className="w-3.5 h-3.5" />
+              ) : (
+                <Moon className="w-3.5 h-3.5" />
+              )}
+            </button>
+
+            <button
               disabled={loading}
               onClick={() => runSync(false)}
               className="px-3.5 py-1.5 text-xs font-medium rounded-full bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200 disabled:opacity-50 flex items-center gap-1.5 cursor-pointer transition shadow-xs"
@@ -897,9 +940,11 @@ function AppShell({
               settingsRes={settingsRes}
               quotaCalibration={quotaSummary?.calibration ?? null}
               onLanguagePreview={(l) => onPreviewLang(l)}
+              onThemePreview={(th) => setThemePreview(th)}
               onSaved={async (res, resyncNeeded) => {
                 setSettingsRes(res);
                 onPreviewLang(null);
+                setThemePreview(null);
                 if (resyncNeeded) {
                   await runSync(true);
                 } else {
@@ -907,7 +952,7 @@ function AppShell({
                 }
               }}
               onForceRebuild={() => runSync(true)}
-              appVersion="0.6.0"
+              appVersion="0.6.1"
               updateChecking={updateChecking}
               updateInstalling={updateInstalling}
               updateAvailableVersion={pendingUpdate?.version ?? null}
