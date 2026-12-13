@@ -1,6 +1,6 @@
 [package]
 name = "antigravity-usage-desktop"
-version = "0.4.1"
+version = "0.4.2"
 description = "纯本地离线 Google Antigravity Token 用量统计桌面应用"
 authors = ["Antigravity Usage Desktop Contributors"]
 license = "MIT"
