@@ -708,6 +708,95 @@ fn project_drilldown_session_turns_tool_names_privacy_and_path_guard() {
 }
 
 #[test]
+fn billing_breakdown_day_month_deltas_and_empty_range() {
+    let temp = tempdir().unwrap();
+    let data_dir = temp.path().join("antigravity");
+    let cache_db = temp.path().join("cache.db");
+
+    // 跨月与多日测试数据（UTC+8）：
+    // 2026-11-30: 1000 tokens
+    // 2026-12-01: 2000 tokens (+100% 环比)
+    // 2026-12-02: 1500 tokens (-25% 环比)
+    write_transcript(
+        &data_dir,
+        "conv-bill-1",
+        &[
+            r#"{"type":"PLANNER_RESPONSE","created_at":"2026-11-30T02:00:00Z","model":"gemini-4-neon-medium","input_tokens":500,"cache_read_tokens":300,"output_tokens":200}"#,
+            r#"{"type":"PLANNER_RESPONSE","created_at":"2026-12-01T02:00:00Z","model":"gemini-4-neon-medium","input_tokens":1000,"cache_read_tokens":600,"output_tokens":400}"#,
+        ],
+    );
+    write_transcript(
+        &data_dir,
+        "conv-bill-2",
+        &[
+            r#"{"type":"PLANNER_RESPONSE","created_at":"2026-12-02T03:00:00Z","model":"gemini-4-neon-medium","input_tokens":750,"cache_read_tokens":450,"output_tokens":300}"#,
+        ],
+    );
+
+    let service = UsageService::with_timezone_offset(cache_db, 8 * 3600);
+    service.sync(&data_dir, false).unwrap();
+    let pricing = default_model_pricing();
+
+    // 1. 按日账单汇总与总览一致，且倒序、峰值、环比准确
+    let overview = service.get_overview(None, None, "day", &pricing).unwrap();
+    let daily = service
+        .get_billing_breakdown(None, None, "day", &pricing)
+        .unwrap();
+    assert_eq!(daily.period, "day");
+    assert_eq!(daily.summary.total_tokens, overview.summary.total_tokens);
+    assert_eq!(daily.active_periods, 3);
+    assert_eq!(daily.avg_tokens_per_period, 1500);
+    assert_eq!(daily.peak_bucket.as_deref(), Some("2026-12-01"));
+    assert_eq!(daily.peak_tokens, 2000);
+    assert_eq!(daily.rows.len(), 3);
+
+    // 倒序：2026-12-02 -> 2026-12-01 -> 2026-11-30
+    assert_eq!(daily.rows[0].bucket, "2026-12-02");
+    assert!(!daily.rows[0].is_peak);
+    assert!((daily.rows[0].token_delta_ratio.unwrap() - (-0.25)).abs() < 1e-6);
+
+    assert_eq!(daily.rows[1].bucket, "2026-12-01");
+    assert!(daily.rows[1].is_peak);
+    assert!((daily.rows[1].token_delta_ratio.unwrap() - 1.0).abs() < 1e-6);
+
+    assert_eq!(daily.rows[2].bucket, "2026-11-30");
+    assert!(!daily.rows[2].is_peak);
+    assert!(daily.rows[2].token_delta_ratio.is_none());
+
+    // 2. 按月账单：2026-12 (3500) vs 2026-11 (1000) => +250%
+    let monthly = service
+        .get_billing_breakdown(None, None, "month", &pricing)
+        .unwrap();
+    assert_eq!(monthly.period, "month");
+    assert_eq!(monthly.active_periods, 2);
+    assert_eq!(monthly.peak_bucket.as_deref(), Some("2026-12"));
+    assert_eq!(monthly.rows.len(), 2);
+    assert_eq!(monthly.rows[0].bucket, "2026-12");
+    assert_eq!(monthly.rows[0].metrics.total_tokens, 3500);
+    assert!((monthly.rows[0].token_delta_ratio.unwrap() - 2.5).abs() < 1e-6);
+    assert_eq!(monthly.rows[1].bucket, "2026-11");
+    assert!(monthly.rows[1].token_delta_ratio.is_none());
+
+    // 3. 自定义日期区间与空区间不除零
+    let ranged = service
+        .get_billing_breakdown(Some("2026-12-01"), Some("2026-12-01"), "day", &pricing)
+        .unwrap();
+    assert_eq!(ranged.rows.len(), 1);
+    assert_eq!(ranged.rows[0].bucket, "2026-12-01");
+    assert!(ranged.rows[0].is_peak);
+    assert!(ranged.rows[0].token_delta_ratio.is_none());
+
+    let empty = service
+        .get_billing_breakdown(Some("2027-01-01"), Some("2027-01-31"), "day", &pricing)
+        .unwrap();
+    assert_eq!(empty.active_periods, 0);
+    assert_eq!(empty.avg_tokens_per_period, 0);
+    assert_eq!(empty.avg_cost_per_period, 0.0);
+    assert!(empty.peak_bucket.is_none());
+    assert!(empty.rows.is_empty());
+}
+
+#[test]
 #[ignore = "仅用于本机真实 Antigravity 数据只读联调验收"]
 fn real_local_antigravity_smoke_test() {
     let data_dir = antigravity_usage_desktop_lib::settings::default_antigravity_data_dir();

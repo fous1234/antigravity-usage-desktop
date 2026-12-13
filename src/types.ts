@@ -182,7 +182,30 @@ export interface SessionDetailResponse {
   turns: SessionTurnDetail[];
 }
 
-export type DatePreset = "today" | "7d" | "30d" | "all" | "custom";
+export type BillingPeriod = "day" | "month";
+
+export interface BillingPeriodRow {
+  bucket: string;
+  sessionCount: number;
+  metrics: UsageMetrics;
+  tokenDeltaRatio: number | null;
+  costDeltaRatio: number | null;
+  isPeak: boolean;
+}
+
+export interface BillingSummaryResponse {
+  period: BillingPeriod;
+  summary: UsageMetrics;
+  activePeriods: number;
+  avgTokensPerPeriod: number;
+  avgCostPerPeriod: number;
+  peakBucket: string | null;
+  peakTokens: number;
+  peakCostUsd: number;
+  rows: BillingPeriodRow[];
+}
+
+export type DatePreset = "today" | "7d" | "14d" | "30d" | "all" | "custom";
 export type Granularity = "day" | "week" | "month";
 
 /** 后端 Tauri Command 强类型封装 */
@@ -198,6 +221,16 @@ export const api = {
       startDate,
       endDate,
       granularity,
+    }),
+  getBillingBreakdown: (
+    startDate: string | null,
+    endDate: string | null,
+    period: BillingPeriod,
+  ) =>
+    invoke<BillingSummaryResponse>("get_billing_breakdown", {
+      startDate,
+      endDate,
+      period,
     }),
   getProjectBreakdown: (startDate: string | null, endDate: string | null) =>
     invoke<ProjectUsage[]>("get_project_breakdown", { startDate, endDate }),
@@ -282,6 +315,28 @@ export function formatUsd(amount: number): string {
   return `$${amount.toFixed(2)}`;
 }
 
+/** 格式化相邻周期环比涨跌幅 */
+export function formatDeltaRatio(ratio: number | null): string {
+  if (ratio === null || !Number.isFinite(ratio)) return "—";
+  const pct = ratio * 100;
+  const sign = pct > 0 ? "+" : "";
+  if (Math.abs(pct) >= 999) return `${sign}${Math.round(pct)}%`;
+  return `${sign}${pct.toFixed(1)}%`;
+}
+
+/** 从时间戳或日期字符串中提取本机 YYYY-MM-DD 日期键 */
+export function extractLocalDateKey(raw: string): string {
+  const trimmed = (raw || "").trim();
+  if (!trimmed) return "未知日期";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+  const parsed = new Date(trimmed);
+  if (!Number.isNaN(parsed.getTime())) {
+    return toLocalDateStr(parsed);
+  }
+  const matched = trimmed.match(/^(\d{4}-\d{2}-\d{2})/);
+  return matched ? matched[1] : trimmed.slice(0, 10);
+}
+
 /** 按本机本地时区返回 YYYY-MM-DD */
 export function toLocalDateStr(date: Date): string {
   const y = date.getFullYear();
@@ -300,6 +355,11 @@ export function computePresetRange(preset: DatePreset): {
   if (preset === "7d") {
     const d = new Date(now);
     d.setDate(d.getDate() - 6);
+    return { start: toLocalDateStr(d), end: today };
+  }
+  if (preset === "14d") {
+    const d = new Date(now);
+    d.setDate(d.getDate() - 13);
     return { start: toLocalDateStr(d), end: today };
   }
   if (preset === "30d") {

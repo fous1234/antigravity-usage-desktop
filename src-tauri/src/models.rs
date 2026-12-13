@@ -303,3 +303,36 @@ pub struct SessionDetailResponse {
     pub summary: UsageMetrics,
     pub turns: Vec<SessionTurnDetail>,
 }
+
+/// 按日/按月账单明细单行
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BillingPeriodRow {
+    /// 周期标识（日：YYYY-MM-DD，月：YYYY-MM）
+    pub bucket: String,
+    pub session_count: u64,
+    pub metrics: UsageMetrics,
+    /// 相对上一有记录周期的总 Token 环比变化率（例如 0.25 表示 +25%）
+    pub token_delta_ratio: Option<f64>,
+    /// 相对上一有记录周期的估算费用环比变化率
+    pub cost_delta_ratio: Option<f64>,
+    /// 是否为当前查询区间内总 Token 峰值周期
+    pub is_peak: bool,
+}
+
+/// 独立账单明细视图响应体
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BillingSummaryResponse {
+    /// "day" | "month"
+    pub period: String,
+    pub summary: UsageMetrics,
+    pub active_periods: u64,
+    pub avg_tokens_per_period: u64,
+    pub avg_cost_per_period: f64,
+    pub peak_bucket: Option<String>,
+    pub peak_tokens: u64,
+    pub peak_cost_usd: f64,
+    /// 按周期倒序排列（最新日期/月份在前）
+    pub rows: Vec<BillingPeriodRow>,
+}

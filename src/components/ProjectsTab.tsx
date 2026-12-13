@@ -4,6 +4,8 @@ import {
   ArrowLeft,
   ArrowUp,
   ArrowUpDown,
+  CalendarDays,
+  ChevronDown,
   ChevronRight,
   FolderGit2,
 } from "lucide-react";
@@ -19,6 +21,7 @@ import {
 } from "recharts";
 import {
   api,
+  extractLocalDateKey,
   formatExact,
   formatPercent,
   formatTokens,
@@ -26,6 +29,7 @@ import {
   Granularity,
   ProjectDetailResponse,
   ProjectUsage,
+  SessionRow,
 } from "../types";
 import { useI18n } from "../i18n";
 
@@ -65,6 +69,46 @@ export function ProjectsTab({
   const [detail, setDetail] = useState<ProjectDetailResponse | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
+  const [expandedDays, setExpandedDays] = useState<Record<string, boolean>>({});
+
+  // 按本机日期（YYYY-MM-DD）分组折叠项目关联会话
+  const groupedSessions = useMemo(() => {
+    if (!detail) return [];
+    const map = new Map<
+      string,
+      {
+        date: string;
+        sessions: SessionRow[];
+        totalTokens: number;
+        estimatedCostUsd: number;
+      }
+    >();
+    for (const s of detail.sessions) {
+      const dateKey = extractLocalDateKey(s.lastActiveAt);
+      let grp = map.get(dateKey);
+      if (!grp) {
+        grp = { date: dateKey, sessions: [], totalTokens: 0, estimatedCostUsd: 0 };
+        map.set(dateKey, grp);
+      }
+      grp.sessions.push(s);
+      grp.totalTokens += s.totalMetrics.totalTokens;
+      grp.estimatedCostUsd += s.totalMetrics.estimatedCostUsd;
+    }
+    return Array.from(map.values()).sort((a, b) => b.date.localeCompare(a.date));
+  }, [detail]);
+
+  // 每次进入新项目或数据更新时，默认仅展开最新 1 天
+  useEffect(() => {
+    if (groupedSessions.length === 0) {
+      setExpandedDays({});
+      return;
+    }
+    const next: Record<string, boolean> = {};
+    groupedSessions.forEach((g, idx) => {
+      next[g.date] = idx === 0;
+    });
+    setExpandedDays(next);
+  }, [groupedSessions]);
 
   useEffect(() => {
     if (selectedPath === null) {
@@ -299,64 +343,139 @@ export function ProjectsTab({
               )}
             </div>
 
-            {/* 关联会话列表（点击直接打开会话详情抽屉） */}
+            {/* 关联会话列表（按日期分组折叠，点击打开会话详情抽屉） */}
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-              <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800">
+              <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-100">
                   {t("projectDetailSessionsTitle", {
                     count: detail.sessions.length,
                   })}
                 </h3>
+                {groupedSessions.length > 1 && (
+                  <div className="flex items-center gap-2 text-xs">
+                    <button
+                      onClick={() => {
+                        const all: Record<string, boolean> = {};
+                        groupedSessions.forEach((g) => (all[g.date] = true));
+                        setExpandedDays(all);
+                      }}
+                      className="text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                    >
+                      {t("projectExpandAll")}
+                    </button>
+                    <span className="text-slate-300 dark:text-slate-700">|</span>
+                    <button
+                      onClick={() => {
+                        const none: Record<string, boolean> = {};
+                        groupedSessions.forEach((g) => (none[g.date] = false));
+                        setExpandedDays(none);
+                      }}
+                      className="text-slate-500 hover:underline cursor-pointer"
+                    >
+                      {t("projectCollapseAll")}
+                    </button>
+                  </div>
+                )}
               </div>
               {detail.sessions.length === 0 ? (
                 <div className="p-8 text-center text-xs text-slate-500">
                   {t("sessionsEmpty")}
                 </div>
               ) : (
-                <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                  {detail.sessions.map((s) => (
-                    <div
-                      key={s.conversationId}
-                      onClick={() => onOpenSessionDetail(s.conversationId)}
-                      className="px-5 py-3 flex flex-wrap items-center justify-between gap-3 hover:bg-slate-50/80 dark:hover:bg-slate-800/40 cursor-pointer transition"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
-                          {s.title}
-                        </div>
-                        <div className="text-xs text-slate-400 mt-0.5 flex flex-wrap items-center gap-2">
-                          <span>{s.lastActiveAt}</span>
-                          <span className="font-mono">
-                            {s.conversationId.slice(0, 8)}
-                          </span>
-                          {s.models.length > 0 && (
-                            <span className="truncate">
-                              {s.models.join(", ")}
+                <div className="divide-y divide-slate-200/80 dark:divide-slate-800">
+                  {groupedSessions.map((group) => {
+                    const isOpen = !!expandedDays[group.date];
+                    return (
+                      <div key={group.date}>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedDays((prev) => ({
+                              ...prev,
+                              [group.date]: !prev[group.date],
+                            }))
+                          }
+                          className="w-full px-5 py-2.5 bg-slate-50/80 dark:bg-slate-800/40 hover:bg-slate-100/80 dark:hover:bg-slate-800/70 flex flex-wrap items-center justify-between gap-2 text-xs transition cursor-pointer"
+                        >
+                          <div className="flex items-center gap-2 font-medium text-slate-800 dark:text-slate-200">
+                            {isOpen ? (
+                              <ChevronDown className="w-4 h-4 text-slate-400" />
+                            ) : (
+                              <ChevronRight className="w-4 h-4 text-slate-400" />
+                            )}
+                            <CalendarDays className="w-3.5 h-3.5 text-indigo-500" />
+                            <span className="font-mono">{group.date}</span>
+                            <span className="text-slate-400 font-normal">
+                              ·{" "}
+                              {t("projectDaySessionsCount", {
+                                count: group.sessions.length,
+                              })}
                             </span>
-                          )}
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-4 text-right tabular-nums text-xs">
-                        <div>
-                          <div className="font-semibold text-slate-900 dark:text-white">
-                            {formatTokens(s.totalMetrics.totalTokens)}
                           </div>
-                          <div className="text-[11px] text-slate-400">
-                            {t("sessionCallsHit", {
-                              calls: formatExact(s.totalMetrics.calls),
-                              rate: formatPercent(s.totalMetrics.cacheHitRate),
-                            })}
+                          <div className="flex items-center gap-4 tabular-nums">
+                            <span className="font-semibold text-slate-800 dark:text-slate-100">
+                              {formatTokens(group.totalTokens)}
+                            </span>
+                            {showEstimatedCost && (
+                              <span className="w-16 text-right font-medium text-amber-600 dark:text-amber-400">
+                                {formatUsd(group.estimatedCostUsd)}
+                              </span>
+                            )}
                           </div>
-                        </div>
-                        {showEstimatedCost && (
-                          <div className="w-16 font-medium text-amber-600 dark:text-amber-400">
-                            {formatUsd(s.totalMetrics.estimatedCostUsd)}
+                        </button>
+
+                        {isOpen && (
+                          <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                            {group.sessions.map((s) => (
+                              <div
+                                key={s.conversationId}
+                                onClick={() => onOpenSessionDetail(s.conversationId)}
+                                className="pl-10 pr-5 py-3 flex flex-wrap items-center justify-between gap-3 hover:bg-slate-50/80 dark:hover:bg-slate-800/40 cursor-pointer transition"
+                              >
+                                <div className="min-w-0 flex-1">
+                                  <div className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
+                                    {s.title}
+                                  </div>
+                                  <div className="text-xs text-slate-400 mt-0.5 flex flex-wrap items-center gap-2">
+                                    <span>{s.lastActiveAt}</span>
+                                    <span className="font-mono">
+                                      {s.conversationId.slice(0, 8)}
+                                    </span>
+                                    {s.models.length > 0 && (
+                                      <span className="truncate">
+                                        {s.models.join(", ")}
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                                <div className="flex items-center gap-4 text-right tabular-nums text-xs">
+                                  <div>
+                                    <div className="font-semibold text-slate-900 dark:text-white">
+                                      {formatTokens(s.totalMetrics.totalTokens)}
+                                    </div>
+                                    <div className="text-[11px] text-slate-400">
+                                      {t("sessionCallsHit", {
+                                        calls: formatExact(s.totalMetrics.calls),
+                                        rate: formatPercent(
+                                          s.totalMetrics.cacheHitRate,
+                                        ),
+                                      })}
+                                    </div>
+                                  </div>
+                                  {showEstimatedCost && (
+                                    <div className="w-16 font-medium text-amber-600 dark:text-amber-400">
+                                      {formatUsd(s.totalMetrics.estimatedCostUsd)}
+                                    </div>
+                                  )}
+                                  <ChevronRight className="w-4 h-4 text-slate-400" />
+                                </div>
+                              </div>
+                            ))}
                           </div>
                         )}
-                        <ChevronRight className="w-4 h-4 text-slate-400" />
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
