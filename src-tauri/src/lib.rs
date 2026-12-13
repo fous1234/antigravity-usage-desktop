@@ -9,10 +9,11 @@ use crate::budget_export::{
     export_report_to_path,
 };
 use crate::models::{
-    AppSettings, BudgetStatusResponse, ExportResult, ModelUsage, OverviewResponse, ProjectUsage,
-    SessionRow, SettingsResponse, SyncSummary,
+    AppSettings, BudgetStatusResponse, ExportResult, ModelUsage, OverviewResponse,
+    ProjectDetailResponse, ProjectUsage, SessionDetailResponse, SessionRow, SettingsResponse,
+    SyncSummary,
 };
-use crate::service::UsageService;
+use crate::service::{validate_session_log_path, UsageService};
 use crate::settings::{
     build_settings_response, default_model_pricing, load_settings, resolve_effective_data_dir,
     save_settings as persist_settings,
@@ -369,6 +370,96 @@ fn get_sessions(
 }
 
 #[tauri::command]
+fn get_project_detail(
+    state: State<AppState>,
+    project_path: String,
+    start_date: Option<String>,
+    end_date: Option<String>,
+    granularity: Option<String>,
+) -> Result<ProjectDetailResponse, String> {
+    let pricing = {
+        let cfg = state
+            .settings
+            .lock()
+            .map_err(|_| "读取设置锁失败".to_string())?;
+        cfg.model_pricing.clone()
+    };
+    state.service.get_project_detail(
+        &project_path,
+        start_date.as_deref(),
+        end_date.as_deref(),
+        granularity.as_deref().unwrap_or("day"),
+        &pricing,
+    )
+}
+
+#[tauri::command]
+fn get_session_detail(
+    state: State<AppState>,
+    conversation_id: String,
+    start_date: Option<String>,
+    end_date: Option<String>,
+) -> Result<SessionDetailResponse, String> {
+    let (data_dir, pricing) = {
+        let cfg = state
+            .settings
+            .lock()
+            .map_err(|_| "读取设置锁失败".to_string())?;
+        (resolve_effective_data_dir(&cfg), cfg.model_pricing.clone())
+    };
+    state.service.get_session_detail(
+        &data_dir,
+        &conversation_id,
+        start_date.as_deref(),
+        end_date.as_deref(),
+        &pricing,
+    )
+}
+
+#[tauri::command]
+fn reveal_session_log(state: State<AppState>, conversation_id: String) -> Result<(), String> {
+    let data_dir = {
+        let cfg = state
+            .settings
+            .lock()
+            .map_err(|_| "读取设置锁失败".to_string())?;
+        resolve_effective_data_dir(&cfg)
+    };
+    let safe_path = validate_session_log_path(&data_dir, &conversation_id)?;
+
+    #[cfg(target_os = "windows")]
+    {
+        // Windows 下 canonicalize 返回 \\?\ 前缀，explorer /select 需要去掉该前缀
+        let raw = safe_path.to_string_lossy();
+        let display_path = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
+        std::process::Command::new("explorer")
+            .arg(format!("/select,{display_path}"))
+            .spawn()
+            .map_err(|e| format!("打开资源管理器失败: {e}"))?;
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg("-R")
+            .arg(&safe_path)
+            .spawn()
+            .map_err(|e| format!("打开 Finder 失败: {e}"))?;
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let parent = safe_path.parent().unwrap_or(&safe_path);
+        std::process::Command::new("xdg-open")
+            .arg(parent)
+            .spawn()
+            .map_err(|e| format!("打开文件管理器失败: {e}"))?;
+    }
+
+    Ok(())
+}
+
+#[tauri::command]
 fn get_settings(state: State<AppState>) -> Result<SettingsResponse, String> {
     let cfg = state
         .settings
@@ -494,8 +585,11 @@ pub fn run() {
             scan_and_sync,
             get_overview,
             get_project_breakdown,
+            get_project_detail,
             get_model_breakdown,
             get_sessions,
+            get_session_detail,
+            reveal_session_log,
             get_settings,
             save_settings,
             reset_default_pricing,

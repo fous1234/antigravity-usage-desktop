@@ -1,6 +1,7 @@
 use crate::models::{
-    ModelPricing, ModelUsage, OverviewResponse, ProjectUsage, SessionChildRow, SessionRow,
-    SyncSummary, TrendPoint, UsageMetrics,
+    ModelPricing, ModelUsage, OverviewResponse, ProjectDetailResponse, ProjectUsage,
+    SessionChildRow, SessionDetailResponse, SessionRow, SessionTurnDetail, SyncSummary, TrendPoint,
+    UsageMetrics,
 };
 use crate::settings::estimate_cost_usd;
 use chrono::{DateTime, Datelike, FixedOffset, Local, NaiveDate, TimeZone, Utc};
@@ -870,6 +871,404 @@ impl UsageService {
 
         Ok(result.into_iter().map(|(_, row)| row).collect())
     }
+
+    /// 项目下钻详情：查询指定项目的独立 KPI、按粒度切分的趋势序列以及关联会话树
+    pub fn get_project_detail(
+        &self,
+        project_path: &str,
+        start_date: Option<&str>,
+        end_date: Option<&str>,
+        granularity: &str,
+        pricing: &[ModelPricing],
+    ) -> Result<ProjectDetailResponse, String> {
+        let conn = self.open_cache_db()?;
+
+        // 找出归属目标项目的根会话与事件
+        let mut resolved_project_name = if project_path.is_empty() {
+            UNASSIGNED_PROJECT_NAME.to_string()
+        } else {
+            Path::new(project_path)
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or(project_path)
+                .to_string()
+        };
+
+        let mut meta_stmt = conn
+            .prepare(
+                "SELECT conversation_id, root_conversation_id, project_path, project_name
+                 FROM session_meta",
+            )
+            .map_err(|e| format!("查询会话元数据失败: {e}"))?;
+        let mut all_meta: HashMap<String, (String, String, String)> = HashMap::new();
+        let meta_iter = meta_stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                ))
+            })
+            .map_err(|e| format!("遍历会话元数据失败: {e}"))?;
+        for r in meta_iter.flatten() {
+            all_meta.insert(r.0, (r.1, r.2, r.3));
+        }
+
+        // 先筛选所有在时间范围内有事件的记录
+        let mut conditions = Vec::new();
+        let mut bind_values: Vec<String> = Vec::new();
+        if let Some(s) = start_date.map(str::trim).filter(|s| !s.is_empty()) {
+            conditions.push(format!("local_date >= ?{}", bind_values.len() + 1));
+            bind_values.push(s.to_string());
+        }
+        if let Some(e) = end_date.map(str::trim).filter(|s| !s.is_empty()) {
+            conditions.push(format!("local_date <= ?{}", bind_values.len() + 1));
+            bind_values.push(e.to_string());
+        }
+        let where_sql = if conditions.is_empty() {
+            String::new()
+        } else {
+            format!("WHERE {}", conditions.join(" AND "))
+        };
+        let sql = format!(
+            "SELECT conversation_id, local_date, local_month, model,
+                    input_tokens, cache_read_tokens, output_tokens, tool_calls_count
+             FROM usage_events
+             {where_sql}"
+        );
+        let mut stmt = conn
+            .prepare(&sql)
+            .map_err(|e| format!("查询项目趋势事件失败: {e}"))?;
+        let mut rows = stmt
+            .query(rusqlite::params_from_iter(bind_values.iter()))
+            .map_err(|e| format!("执行项目趋势查询失败: {e}"))?;
+
+        let mut summary = UsageMetrics::default();
+        let mut root_sessions: HashSet<String> = HashSet::new();
+        let mut active_days: HashSet<String> = HashSet::new();
+        let mut trend_map: BTreeMap<String, TrendPoint> = BTreeMap::new();
+
+        while let Some(row) = rows
+            .next()
+            .map_err(|e| format!("读取项目事件行失败: {e}"))?
+        {
+            let conv_id: String = row.get(0).unwrap_or_default();
+            let root_id = all_meta
+                .get(&conv_id)
+                .map(|m| m.0.clone())
+                .filter(|r| !r.is_empty())
+                .unwrap_or_else(|| conv_id.clone());
+            let root_proj_path = all_meta
+                .get(&root_id)
+                .map(|m| m.1.as_str())
+                .unwrap_or("");
+            if root_proj_path != project_path {
+                continue;
+            }
+            if let Some(m) = all_meta.get(&root_id) {
+                if !m.2.is_empty() {
+                    resolved_project_name = m.2.clone();
+                }
+            }
+            root_sessions.insert(root_id);
+
+            let local_date: String = row.get(1).unwrap_or_default();
+            let local_month: String = row.get(2).unwrap_or_default();
+            let model: String = row.get(3).unwrap_or_default();
+            let input_tokens = row.get::<_, i64>(4).unwrap_or(0).max(0) as u64;
+            let cache_read_tokens = row.get::<_, i64>(5).unwrap_or(0).max(0) as u64;
+            let output_tokens = row.get::<_, i64>(6).unwrap_or(0).max(0) as u64;
+            let tool_calls = row.get::<_, i64>(7).unwrap_or(0).max(0) as u64;
+
+            let (cost, _) =
+                estimate_cost_usd(&model, input_tokens, cache_read_tokens, output_tokens, pricing);
+
+            summary.calls += 1;
+            summary.input_tokens += input_tokens;
+            summary.cache_read_tokens += cache_read_tokens;
+            summary.output_tokens += output_tokens;
+            summary.tool_calls += tool_calls;
+            summary.estimated_cost_usd += cost;
+            active_days.insert(local_date.clone());
+
+            let bucket = match granularity {
+                "month" => local_month,
+                "week" => iso_week_bucket(&local_date),
+                _ => local_date,
+            };
+            let entry = trend_map.entry(bucket.clone()).or_insert(TrendPoint {
+                bucket,
+                input_tokens: 0,
+                cache_read_tokens: 0,
+                output_tokens: 0,
+                total_tokens: 0,
+                calls: 0,
+                estimated_cost_usd: 0.0,
+            });
+            entry.input_tokens += input_tokens;
+            entry.cache_read_tokens += cache_read_tokens;
+            entry.output_tokens += output_tokens;
+            entry.total_tokens += input_tokens + cache_read_tokens + output_tokens;
+            entry.calls += 1;
+            entry.estimated_cost_usd += cost;
+        }
+
+        summary.finalize();
+
+        // 复用 get_sessions 并按目标项目路径精确过滤
+        let all_sessions = self.get_sessions(start_date, end_date, None, "time", pricing)?;
+        let sessions: Vec<SessionRow> = all_sessions
+            .into_iter()
+            .filter(|s| s.project_path == project_path)
+            .collect();
+
+        Ok(ProjectDetailResponse {
+            project_name: resolved_project_name,
+            project_path: project_path.to_string(),
+            summary,
+            session_count: root_sessions.len(),
+            active_days: active_days.len(),
+            trend: trend_map.into_values().collect(),
+            sessions,
+        })
+    }
+
+    /// 会话详情抽屉：返回逐轮调用时间线与按需提取的工具名称（严格不读取任何对话正文）
+    pub fn get_session_detail(
+        &self,
+        data_dir: &Path,
+        conversation_id: &str,
+        start_date: Option<&str>,
+        end_date: Option<&str>,
+        pricing: &[ModelPricing],
+    ) -> Result<SessionDetailResponse, String> {
+        let conn = self.open_cache_db()?;
+
+        // 读取会话基础元数据
+        let (title, project_path, project_name, agent_name, is_side_question) = conn
+            .query_row(
+                "SELECT title, project_path, project_name, agent_name, is_side_question
+                 FROM session_meta
+                 WHERE conversation_id = ?1",
+                params![conversation_id],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0).unwrap_or_default(),
+                        row.get::<_, String>(1).unwrap_or_default(),
+                        row.get::<_, String>(2).unwrap_or_default(),
+                        row.get::<_, String>(3).unwrap_or_default(),
+                        row.get::<_, i64>(4).unwrap_or(0) != 0,
+                    ))
+                },
+            )
+            .unwrap_or_else(|_| {
+                (
+                    conversation_id.to_string(),
+                    String::new(),
+                    UNASSIGNED_PROJECT_NAME.to_string(),
+                    String::new(),
+                    false,
+                )
+            });
+
+        // 校验并定位对应的本地 transcript.jsonl（仅用于按需提取工具名与定位文件）
+        let (log_path_buf, log_exists) = match validate_session_log_path(data_dir, conversation_id) {
+            Ok(p) => (p, true),
+            Err(_) => {
+                let fallback = data_dir
+                    .join("brain")
+                    .join(conversation_id)
+                    .join(".system_generated")
+                    .join("logs")
+                    .join("transcript.jsonl");
+                (fallback, false)
+            }
+        };
+
+        let tool_names_by_seq = if log_exists {
+            extract_turn_tool_names_from_transcript(&log_path_buf)
+        } else {
+            HashMap::new()
+        };
+
+        // 按 seq 升序查询本地 SQLite 逐轮指标
+        let mut conditions = vec!["conversation_id = ?1".to_string()];
+        let mut bind_values: Vec<String> = vec![conversation_id.to_string()];
+        if let Some(s) = start_date.map(str::trim).filter(|s| !s.is_empty()) {
+            conditions.push(format!("local_date >= ?{}", bind_values.len() + 1));
+            bind_values.push(s.to_string());
+        }
+        if let Some(e) = end_date.map(str::trim).filter(|s| !s.is_empty()) {
+            conditions.push(format!("local_date <= ?{}", bind_values.len() + 1));
+            bind_values.push(e.to_string());
+        }
+        let sql = format!(
+            "SELECT seq, created_at_ms, model, input_tokens, cache_read_tokens,
+                    output_tokens, tool_calls_count, status
+             FROM usage_events
+             WHERE {}
+             ORDER BY seq ASC",
+            conditions.join(" AND ")
+        );
+
+        let mut stmt = conn
+            .prepare(&sql)
+            .map_err(|e| format!("查询会话逐轮明细失败: {e}"))?;
+        let mut rows = stmt
+            .query(rusqlite::params_from_iter(bind_values.iter()))
+            .map_err(|e| format!("执行会话逐轮查询失败: {e}"))?;
+
+        let mut summary = UsageMetrics::default();
+        let mut turns = Vec::new();
+
+        while let Some(row) = rows
+            .next()
+            .map_err(|e| format!("读取会话轮次行失败: {e}"))?
+        {
+            let seq = row.get::<_, i64>(0).unwrap_or(0);
+            let created_at_ms = row.get::<_, i64>(1).unwrap_or(0);
+            let model: String = row.get(2).unwrap_or_else(|_| "unknown".to_string());
+            let input_tokens = row.get::<_, i64>(3).unwrap_or(0).max(0) as u64;
+            let cache_read_tokens = row.get::<_, i64>(4).unwrap_or(0).max(0) as u64;
+            let output_tokens = row.get::<_, i64>(5).unwrap_or(0).max(0) as u64;
+            let tool_calls_count = row.get::<_, i64>(6).unwrap_or(0).max(0) as u64;
+            let status: String = row.get(7).unwrap_or_default();
+
+            let total_tokens = input_tokens + cache_read_tokens + output_tokens;
+            let (cost, _) =
+                estimate_cost_usd(&model, input_tokens, cache_read_tokens, output_tokens, pricing);
+
+            summary.calls += 1;
+            summary.input_tokens += input_tokens;
+            summary.cache_read_tokens += cache_read_tokens;
+            summary.output_tokens += output_tokens;
+            summary.tool_calls += tool_calls_count;
+            summary.estimated_cost_usd += cost;
+
+            turns.push(SessionTurnDetail {
+                seq,
+                created_at: self.format_local_datetime(created_at_ms),
+                model,
+                input_tokens,
+                cache_read_tokens,
+                output_tokens,
+                total_tokens,
+                estimated_cost_usd: cost,
+                tool_calls_count,
+                tool_names: tool_names_by_seq.get(&seq).cloned().unwrap_or_default(),
+                status,
+            });
+        }
+
+        summary.finalize();
+
+        Ok(SessionDetailResponse {
+            conversation_id: conversation_id.to_string(),
+            title: if title.is_empty() {
+                conversation_id.to_string()
+            } else {
+                title
+            },
+            project_name: if project_name.is_empty() {
+                UNASSIGNED_PROJECT_NAME.to_string()
+            } else {
+                project_name
+            },
+            project_path,
+            agent_name,
+            is_side_question,
+            log_path: log_path_buf.to_string_lossy().to_string(),
+            log_exists,
+            summary,
+            turns,
+        })
+    }
+}
+
+/// 严格校验会话原始日志路径：防止路径穿越，确保目标严格位于 `<data_dir>/brain/<id>/.../transcript.jsonl`
+pub fn validate_session_log_path(data_dir: &Path, conversation_id: &str) -> Result<PathBuf, String> {
+    let trimmed = conversation_id.trim();
+    if trimmed.is_empty()
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains("..")
+        || trimmed == "."
+    {
+        return Err("非法的会话 ID，拒绝访问路径".to_string());
+    }
+
+    let brain_root = data_dir.join("brain");
+    let canonical_brain = fs::canonicalize(&brain_root)
+        .map_err(|_| "Antigravity brain 目录不存在或无法访问".to_string())?;
+    let candidate = brain_root
+        .join(trimmed)
+        .join(".system_generated")
+        .join("logs")
+        .join("transcript.jsonl");
+
+    let canonical_file =
+        fs::canonicalize(&candidate).map_err(|_| "原始 transcript.jsonl 文件不存在".to_string())?;
+
+    if !canonical_file.starts_with(&canonical_brain) {
+        return Err("路径越界校验失败，已拒绝访问".to_string());
+    }
+    if canonical_file.file_name().and_then(|n| n.to_str()) != Some("transcript.jsonl") {
+        return Err("目标文件名非 transcript.jsonl，已拒绝访问".to_string());
+    }
+    if !canonical_file.is_file() {
+        return Err("目标不是有效文件".to_string());
+    }
+    Ok(canonical_file)
+}
+
+/// 按需只读解析单个 transcript.jsonl，仅提取每轮 PLANNER_RESPONSE 的工具名称列表（绝不读取任何对话正文）
+fn extract_turn_tool_names_from_transcript(path: &Path) -> HashMap<i64, Vec<String>> {
+    let mut map: HashMap<i64, Vec<String>> = HashMap::new();
+    let Ok(file) = File::open(path) else {
+        return map;
+    };
+    let reader = BufReader::new(file);
+
+    for (idx, line_res) in reader.lines().enumerate() {
+        let Ok(line) = line_res else {
+            continue;
+        };
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Ok(val) = serde_json::from_str::<Value>(trimmed) else {
+            continue;
+        };
+        if val.get("type").and_then(|v| v.as_str()) != Some("PLANNER_RESPONSE") {
+            continue;
+        }
+        let Some(arr) = val.get("tool_calls").and_then(|v| v.as_array()) else {
+            continue;
+        };
+        let mut names = Vec::new();
+        for item in arr {
+            let name_opt = item
+                .get("name")
+                .and_then(|v| v.as_str())
+                .or_else(|| {
+                    item.get("function")
+                        .and_then(|f| f.get("name"))
+                        .and_then(|v| v.as_str())
+                });
+            if let Some(name) = name_opt {
+                let clean = name.trim();
+                if !clean.is_empty() {
+                    names.push(clean.to_string());
+                }
+            }
+        }
+        if !names.is_empty() {
+            map.insert(idx as i64, names);
+        }
+    }
+    map
 }
 
 fn add_metrics(dst: &mut UsageMetrics, src: &UsageMetrics) {

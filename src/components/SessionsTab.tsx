@@ -3,6 +3,7 @@ import {
   Bot,
   ChevronDown,
   ChevronRight,
+  FileSearch,
   MessageSquare,
   Search,
 } from "lucide-react";
@@ -22,6 +23,7 @@ interface Props {
   sortBy: "time" | "tokens";
   onSortByChange: (s: "time" | "tokens") => void;
   showEstimatedCost: boolean;
+  onOpenSessionDetail: (conversationId: string) => void;
 }
 
 export function SessionsTab({
@@ -31,6 +33,7 @@ export function SessionsTab({
   sortBy,
   onSortByChange,
   showEstimatedCost,
+  onOpenSessionDetail,
 }: Props) {
   const { t } = useI18n();
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -169,6 +172,16 @@ export function SessionsTab({
                         {formatUsd(s.totalMetrics.estimatedCostUsd)}
                       </div>
                     )}
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenSessionDetail(s.conversationId);
+                      }}
+                      className="px-2 py-1 text-xs rounded-md border border-slate-200 dark:border-slate-700 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 hover:text-indigo-600 dark:hover:text-indigo-400 text-slate-600 dark:text-slate-300 flex items-center gap-1 cursor-pointer transition"
+                    >
+                      <FileSearch className="w-3.5 h-3.5" />
+                      {t("btnViewDetail")}
+                    </button>
                   </div>
                 </div>
 
@@ -211,6 +224,12 @@ export function SessionsTab({
                             {formatUsd(s.ownMetrics.estimatedCostUsd)}
                           </span>
                         )}
+                        <button
+                          onClick={() => onOpenSessionDetail(s.conversationId)}
+                          className="text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                        >
+                          {t("btnViewDetail")}
+                        </button>
                       </div>
                     </div>
 
@@ -257,6 +276,12 @@ export function SessionsTab({
                               {formatUsd(c.metrics.estimatedCostUsd)}
                             </span>
                           )}
+                          <button
+                            onClick={() => onOpenSessionDetail(c.conversationId)}
+                            className="text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                          >
+                            {t("btnViewDetail")}
+                          </button>
                         </div>
                       </div>
                     ))}

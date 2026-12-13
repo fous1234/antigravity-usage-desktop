@@ -1,20 +1,370 @@
-import { FolderGit2 } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowUp,
+  ArrowUpDown,
+  ChevronRight,
+  FolderGit2,
+} from "lucide-react";
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Legend,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import {
+  api,
   formatExact,
   formatPercent,
   formatTokens,
   formatUsd,
+  Granularity,
+  ProjectDetailResponse,
   ProjectUsage,
 } from "../types";
 import { useI18n } from "../i18n";
 
+type SortKey =
+  | "name"
+  | "sessions"
+  | "calls"
+  | "totalTokens"
+  | "cacheHitRate"
+  | "cost";
+
 interface Props {
   projects: ProjectUsage[];
+  startDate: string | null;
+  endDate: string | null;
+  granularity: Granularity;
+  onGranularityChange: (g: Granularity) => void;
   showEstimatedCost: boolean;
+  onOpenSessionDetail: (conversationId: string) => void;
 }
 
-export function ProjectsTab({ projects, showEstimatedCost }: Props) {
+export function ProjectsTab({
+  projects,
+  startDate,
+  endDate,
+  granularity,
+  onGranularityChange,
+  showEstimatedCost,
+  onOpenSessionDetail,
+}: Props) {
   const { t } = useI18n();
+  const [sortKey, setSortKey] = useState<SortKey>("totalTokens");
+  const [sortAsc, setSortAsc] = useState(false);
+
+  // 当前下钻选中的项目路径（null 表示处于项目总表视图）
+  const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  const [detail, setDetail] = useState<ProjectDetailResponse | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (selectedPath === null) {
+      setDetail(null);
+      setDetailError(null);
+      return;
+    }
+    let cancelled = false;
+    setDetailLoading(true);
+    setDetailError(null);
+
+    api
+      .getProjectDetail(selectedPath, startDate, endDate, granularity)
+      .then((res) => {
+        if (!cancelled) setDetail(res);
+      })
+      .catch((e) => {
+        if (!cancelled) {
+          setDetailError(t("projectDetailFailed", { err: String(e) }));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setDetailLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedPath, startDate, endDate, granularity, t]);
+
+  const handleSort = (key: SortKey) => {
+    if (sortKey === key) {
+      setSortAsc(!sortAsc);
+    } else {
+      setSortKey(key);
+      setSortAsc(key === "name");
+    }
+  };
+
+  const sortedProjects = useMemo(() => {
+    const list = [...projects];
+    list.sort((a, b) => {
+      let cmp = 0;
+      switch (sortKey) {
+        case "name":
+          cmp = a.projectName.localeCompare(b.projectName);
+          break;
+        case "sessions":
+          cmp = a.sessionCount - b.sessionCount;
+          break;
+        case "calls":
+          cmp = a.metrics.calls - b.metrics.calls;
+          break;
+        case "cacheHitRate":
+          cmp = a.metrics.cacheHitRate - b.metrics.cacheHitRate;
+          break;
+        case "cost":
+          cmp = a.metrics.estimatedCostUsd - b.metrics.estimatedCostUsd;
+          break;
+        default:
+          cmp = a.metrics.totalTokens - b.metrics.totalTokens;
+          break;
+      }
+      return sortAsc ? cmp : -cmp;
+    });
+    return list;
+  }, [projects, sortKey, sortAsc]);
+
+  // 项目下钻详情视图
+  if (selectedPath !== null) {
+    return (
+      <div className="space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              onClick={() => setSelectedPath(null)}
+              className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1.5 cursor-pointer shrink-0"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              {t("projectBackToList")}
+            </button>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 font-semibold text-slate-900 dark:text-white">
+                <FolderGit2 className="w-4 h-4 text-indigo-500 shrink-0" />
+                <span className="truncate">
+                  {detail?.projectName ?? selectedPath}
+                </span>
+              </div>
+              {selectedPath && (
+                <div className="text-xs text-slate-400 truncate font-mono">
+                  {selectedPath}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 bg-white dark:bg-slate-900">
+            {(
+              [
+                ["day", t("granDay")],
+                ["week", t("granWeek")],
+                ["month", t("granMonth")],
+              ] as [Granularity, string][]
+            ).map(([g, label]) => (
+              <button
+                key={g}
+                onClick={() => onGranularityChange(g)}
+                className={`px-2.5 py-1 text-xs rounded-md transition cursor-pointer ${
+                  granularity === g
+                    ? "bg-indigo-600 text-white font-medium"
+                    : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {detailLoading && (
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-10 text-center text-sm text-slate-500">
+            {t("projectDetailLoading")}
+          </div>
+        )}
+
+        {detailError && (
+          <div className="rounded-xl border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/40 p-4 text-xs text-rose-700 dark:text-rose-300">
+            {detailError}
+          </div>
+        )}
+
+        {!detailLoading && detail && (
+          <>
+            {/* 项目独立 KPI */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+              <StatCard
+                label={t("colTotalTokens")}
+                value={formatTokens(detail.summary.totalTokens)}
+                sub={`${formatExact(detail.summary.calls)} calls · ${detail.sessionCount} sessions`}
+              />
+              <StatCard
+                label={t("colCacheHitRate")}
+                value={formatPercent(detail.summary.cacheHitRate)}
+                sub={`${formatTokens(detail.summary.cacheReadTokens)} / ${formatTokens(detail.summary.totalInputTokens)}`}
+              />
+              <StatCard
+                label={t("colOutput")}
+                value={formatTokens(detail.summary.outputTokens)}
+                sub={`${detail.activeDays}d active`}
+              />
+              {showEstimatedCost ? (
+                <StatCard
+                  label={t("colEstCost")}
+                  value={formatUsd(detail.summary.estimatedCostUsd)}
+                  sub={t("kpiEstCostSub")}
+                />
+              ) : (
+                <StatCard
+                  label={t("colRootSessions")}
+                  value={formatExact(detail.sessionCount)}
+                  sub={`${detail.activeDays}d active`}
+                />
+              )}
+            </div>
+
+            {/* 项目独立趋势图 */}
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
+              <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-100 mb-4">
+                {t("projectDetailTrendTitle")}
+              </h3>
+              {detail.trend.length === 0 ? (
+                <div className="h-52 flex items-center justify-center text-xs text-slate-400">
+                  {t("trendEmpty")}
+                </div>
+              ) : (
+                <div className="h-60 w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart
+                      data={detail.trend}
+                      margin={{ top: 6, right: 12, left: 0, bottom: 0 }}
+                    >
+                      <CartesianGrid
+                        strokeDasharray="3 3"
+                        stroke="#94a3b8"
+                        opacity={0.2}
+                      />
+                      <XAxis
+                        dataKey="bucket"
+                        tick={{ fontSize: 11, fill: "#64748b" }}
+                      />
+                      <YAxis
+                        tickFormatter={(v) => formatTokens(Number(v))}
+                        tick={{ fontSize: 11, fill: "#64748b" }}
+                        width={60}
+                      />
+                      <Tooltip
+                        formatter={(value: unknown, name: unknown) => [
+                          formatExact(Number(value ?? 0)),
+                          String(name ?? ""),
+                        ]}
+                        contentStyle={{
+                          borderRadius: 10,
+                          border: "1px solid #334155",
+                          backgroundColor: "#0f172a",
+                          color: "#f8fafc",
+                          fontSize: 12,
+                        }}
+                      />
+                      <Legend wrapperStyle={{ fontSize: 12 }} />
+                      <Bar
+                        dataKey="cacheReadTokens"
+                        name={t("legendCacheRead")}
+                        stackId="a"
+                        fill="#6366f1"
+                      />
+                      <Bar
+                        dataKey="inputTokens"
+                        name={t("legendNewInput")}
+                        stackId="a"
+                        fill="#0ea5e9"
+                      />
+                      <Bar
+                        dataKey="outputTokens"
+                        name={t("legendOutput")}
+                        stackId="a"
+                        fill="#10b981"
+                        radius={[4, 4, 0, 0]}
+                      />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              )}
+            </div>
+
+            {/* 关联会话列表（点击直接打开会话详情抽屉） */}
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800">
+                <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+                  {t("projectDetailSessionsTitle", {
+                    count: detail.sessions.length,
+                  })}
+                </h3>
+              </div>
+              {detail.sessions.length === 0 ? (
+                <div className="p-8 text-center text-xs text-slate-500">
+                  {t("sessionsEmpty")}
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                  {detail.sessions.map((s) => (
+                    <div
+                      key={s.conversationId}
+                      onClick={() => onOpenSessionDetail(s.conversationId)}
+                      className="px-5 py-3 flex flex-wrap items-center justify-between gap-3 hover:bg-slate-50/80 dark:hover:bg-slate-800/40 cursor-pointer transition"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
+                          {s.title}
+                        </div>
+                        <div className="text-xs text-slate-400 mt-0.5 flex flex-wrap items-center gap-2">
+                          <span>{s.lastActiveAt}</span>
+                          <span className="font-mono">
+                            {s.conversationId.slice(0, 8)}
+                          </span>
+                          {s.models.length > 0 && (
+                            <span className="truncate">
+                              {s.models.join(", ")}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-4 text-right tabular-nums text-xs">
+                        <div>
+                          <div className="font-semibold text-slate-900 dark:text-white">
+                            {formatTokens(s.totalMetrics.totalTokens)}
+                          </div>
+                          <div className="text-[11px] text-slate-400">
+                            {t("sessionCallsHit", {
+                              calls: formatExact(s.totalMetrics.calls),
+                              rate: formatPercent(s.totalMetrics.cacheHitRate),
+                            })}
+                          </div>
+                        </div>
+                        {showEstimatedCost && (
+                          <div className="w-16 font-medium text-amber-600 dark:text-amber-400">
+                            {formatUsd(s.totalMetrics.estimatedCostUsd)}
+                          </div>
+                        )}
+                        <ChevronRight className="w-4 h-4 text-slate-400" />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+    );
+  }
 
   if (projects.length === 0) {
     return (
@@ -29,12 +379,12 @@ export function ProjectsTab({ projects, showEstimatedCost }: Props) {
   return (
     <div className="space-y-4">
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-100">
             {t("projectsTitle", { count: projects.length })}
           </h3>
           <span className="text-xs text-slate-500 dark:text-slate-400">
-            {t("projectsHint")}
+            {t("projectClickHint")}
           </span>
         </div>
 
@@ -42,32 +392,74 @@ export function ProjectsTab({ projects, showEstimatedCost }: Props) {
           <table className="w-full text-sm text-left">
             <thead className="text-xs text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800">
               <tr>
-                <th className="py-3 px-4 font-medium">{t("colProject")}</th>
-                <th className="py-3 px-3 font-medium text-right">{t("colRootSessions")}</th>
-                <th className="py-3 px-3 font-medium text-right">{t("colCalls")}</th>
-                <th className="py-3 px-3 font-medium text-right">{t("colTotalTokens")}</th>
-                <th className="py-3 px-3 font-medium text-right">{t("colShare")}</th>
-                <th className="py-3 px-3 font-medium text-right">{t("colNewInput")}</th>
-                <th className="py-3 px-3 font-medium text-right">{t("colCacheRead")}</th>
-                <th className="py-3 px-3 font-medium text-right">{t("colOutput")}</th>
-                <th className="py-3 px-3 font-medium text-right">{t("colCacheHitRate")}</th>
+                <SortableTh
+                  label={t("colProject")}
+                  active={sortKey === "name"}
+                  asc={sortAsc}
+                  align="left"
+                  onClick={() => handleSort("name")}
+                />
+                <SortableTh
+                  label={t("colRootSessions")}
+                  active={sortKey === "sessions"}
+                  asc={sortAsc}
+                  onClick={() => handleSort("sessions")}
+                />
+                <SortableTh
+                  label={t("colCalls")}
+                  active={sortKey === "calls"}
+                  asc={sortAsc}
+                  onClick={() => handleSort("calls")}
+                />
+                <SortableTh
+                  label={t("colTotalTokens")}
+                  active={sortKey === "totalTokens"}
+                  asc={sortAsc}
+                  onClick={() => handleSort("totalTokens")}
+                />
+                <th className="py-3 px-3 font-medium text-right">
+                  {t("colShare")}
+                </th>
+                <th className="py-3 px-3 font-medium text-right">
+                  {t("colNewInput")}
+                </th>
+                <th className="py-3 px-3 font-medium text-right">
+                  {t("colCacheRead")}
+                </th>
+                <th className="py-3 px-3 font-medium text-right">
+                  {t("colOutput")}
+                </th>
+                <SortableTh
+                  label={t("colCacheHitRate")}
+                  active={sortKey === "cacheHitRate"}
+                  asc={sortAsc}
+                  onClick={() => handleSort("cacheHitRate")}
+                />
                 {showEstimatedCost && (
-                  <th className="py-3 px-4 font-medium text-right">{t("colEstCost")}</th>
+                  <SortableTh
+                    label={t("colEstCost")}
+                    active={sortKey === "cost"}
+                    asc={sortAsc}
+                    onClick={() => handleSort("cost")}
+                  />
                 )}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-              {projects.map((p) => {
-                const ratio = grandTotal > 0 ? p.metrics.totalTokens / grandTotal : 0;
+              {sortedProjects.map((p) => {
+                const ratio =
+                  grandTotal > 0 ? p.metrics.totalTokens / grandTotal : 0;
                 return (
                   <tr
                     key={`${p.projectPath}-${p.projectName}`}
-                    className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition"
+                    onClick={() => setSelectedPath(p.projectPath)}
+                    className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition cursor-pointer"
                   >
                     <td className="py-3 px-4 max-w-xs">
                       <div className="flex items-center gap-2 font-medium text-slate-900 dark:text-slate-100">
                         <FolderGit2 className="w-4 h-4 text-indigo-500 shrink-0" />
                         <span className="truncate">{p.projectName}</span>
+                        <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0 ml-auto" />
                       </div>
                       {p.projectPath && (
                         <div
@@ -99,16 +491,25 @@ export function ProjectsTab({ projects, showEstimatedCost }: Props) {
                     <td className="py-3 px-3 text-right tabular-nums text-slate-500">
                       {formatPercent(ratio)}
                     </td>
-                    <td className="py-3 px-3 text-right tabular-nums text-sky-600 dark:text-sky-400">
+                    <td
+                      className="py-3 px-3 text-right tabular-nums text-slate-600 dark:text-slate-300"
+                      title={formatExact(p.metrics.inputTokens)}
+                    >
                       {formatTokens(p.metrics.inputTokens)}
                     </td>
-                    <td className="py-3 px-3 text-right tabular-nums text-indigo-600 dark:text-indigo-400">
+                    <td
+                      className="py-3 px-3 text-right tabular-nums text-indigo-600 dark:text-indigo-400"
+                      title={formatExact(p.metrics.cacheReadTokens)}
+                    >
                       {formatTokens(p.metrics.cacheReadTokens)}
                     </td>
-                    <td className="py-3 px-3 text-right tabular-nums text-emerald-600 dark:text-emerald-400">
+                    <td
+                      className="py-3 px-3 text-right tabular-nums text-emerald-600 dark:text-emerald-400"
+                      title={formatExact(p.metrics.outputTokens)}
+                    >
                       {formatTokens(p.metrics.outputTokens)}
                     </td>
-                    <td className="py-3 px-3 text-right tabular-nums">
+                    <td className="py-3 px-3 text-right tabular-nums font-medium text-slate-700 dark:text-slate-200">
                       {formatPercent(p.metrics.cacheHitRate)}
                     </td>
                     {showEstimatedCost && (
@@ -123,6 +524,64 @@ export function ProjectsTab({ projects, showEstimatedCost }: Props) {
           </table>
         </div>
       </div>
+    </div>
+  );
+}
+
+function SortableTh({
+  label,
+  active,
+  asc,
+  align = "right",
+  onClick,
+}: {
+  label: string;
+  active: boolean;
+  asc: boolean;
+  align?: "left" | "right";
+  onClick: () => void;
+}) {
+  return (
+    <th
+      onClick={onClick}
+      className={`py-3 ${align === "left" ? "px-4 text-left" : "px-3 text-right"} font-medium cursor-pointer select-none hover:text-slate-900 dark:hover:text-white transition`}
+    >
+      <span
+        className={`inline-flex items-center gap-1 ${
+          align === "left" ? "" : "justify-end"
+        }`}
+      >
+        {label}
+        {active ? (
+          asc ? (
+            <ArrowUp className="w-3 h-3 text-indigo-500" />
+          ) : (
+            <ArrowDown className="w-3 h-3 text-indigo-500" />
+          )
+        ) : (
+          <ArrowUpDown className="w-3 h-3 opacity-35" />
+        )}
+      </span>
+    </th>
+  );
+}
+
+function StatCard({
+  label,
+  value,
+  sub,
+}: {
+  label: string;
+  value: string;
+  sub: string;
+}) {
+  return (
+    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
+      <div className="text-xs text-slate-500 dark:text-slate-400">{label}</div>
+      <div className="text-xl font-bold text-slate-900 dark:text-white tabular-nums mt-1">
+        {value}
+      </div>
+      <div className="text-xs text-slate-400 mt-1 truncate">{sub}</div>
     </div>
   );
 }

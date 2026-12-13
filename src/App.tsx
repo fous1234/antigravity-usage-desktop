@@ -36,6 +36,7 @@ import { OverviewTab } from "./components/OverviewTab";
 import { ProjectsTab } from "./components/ProjectsTab";
 import { ModelsTab } from "./components/ModelsTab";
 import { SessionsTab } from "./components/SessionsTab";
+import { SessionDetailDrawer } from "./components/SessionDetailDrawer";
 import { SettingsTab } from "./components/SettingsTab";
 
 type TabId = "overview" | "projects" | "models" | "sessions" | "settings";
@@ -86,6 +87,7 @@ function AppShell({
   );
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [exportNotice, setExportNotice] = useState<string | null>(null);
+  const [drawerSessionId, setDrawerSessionId] = useState<string | null>(null);
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -492,7 +494,12 @@ function AppShell({
           {tab === "projects" && (
             <ProjectsTab
               projects={projects}
+              startDate={getRange().start}
+              endDate={getRange().end}
+              granularity={granularity}
+              onGranularityChange={setGranularity}
               showEstimatedCost={showEstimatedCost}
+              onOpenSessionDetail={setDrawerSessionId}
             />
           )}
           {tab === "models" && (
@@ -510,6 +517,7 @@ function AppShell({
               sortBy={sessionSort}
               onSortByChange={setSessionSort}
               showEstimatedCost={showEstimatedCost}
+              onOpenSessionDetail={setDrawerSessionId}
             />
           )}
           {tab === "settings" && (
@@ -530,6 +538,14 @@ function AppShell({
           )}
         </div>
       </main>
+
+      <SessionDetailDrawer
+        conversationId={drawerSessionId}
+        startDate={getRange().start}
+        endDate={getRange().end}
+        showEstimatedCost={showEstimatedCost}
+        onClose={() => setDrawerSessionId(null)}
+      />
     </div>
   );
 }
