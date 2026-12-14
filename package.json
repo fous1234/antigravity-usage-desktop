@@ -1,5 +1,6 @@
 {
   "name": "antigravity-usage-desktop",
+  "description": "纯本地离线、零账号风控的 Google Antigravity & Qoder Token 用量统计桌面应用",
   "private": true,
   "version": "0.7.3",
   "type": "module",
