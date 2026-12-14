@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
+import pkg from "../package.json";
 import { save } from "@tauri-apps/plugin-dialog";
 import { check, Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
@@ -1216,7 +1217,7 @@ function AppShell({
               onForceRebuild={() => runSync(true)}
               onForceRebuildQoder={() => runQoderSync(true)}
               discoveredQoderModels={qoderBreakdown?.models ?? []}
-              appVersion="0.7.1"
+              appVersion={pkg.version}
               updateChecking={updateChecking}
               updateInstalling={updateInstalling}
               updateAvailableVersion={pendingUpdate?.version ?? null}
