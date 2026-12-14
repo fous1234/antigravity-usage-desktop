@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="1024" height="1024">
+  <!-- Antigravity Usage Desktop 品牌徽标：交织缎带黑白千纸鹤（无外框透明底） -->
+  <g transform="translate(256 256) scale(1.06) translate(-257 -238)" stroke-linejoin="round" stroke-linecap="round">
+    <!-- 远翼编织双带 -->
+    <polygon points="242,226 176,58 238,76 286,192" fill="#0D0F13" stroke="#FFFFFF" stroke-width="5"/>
+    <polygon points="238,76 318,156 296,204 222,126" fill="#FFFFFF" stroke="#0D0F13" stroke-width="6"/>
+    <polygon points="286,192 350,180 326,232 266,234" fill="#23272F" stroke="#FFFFFF" stroke-width="5"/>
+
+    <!-- 鹤颈与头冠交错折带 -->
+    <polygon points="326,232 414,104 440,126 362,252" fill="#FFFFFF" stroke="#0D0F13" stroke-width="6"/>
+    <polygon points="362,252 440,126 420,174 374,264" fill="#0D0F13" stroke="#FFFFFF" stroke-width="5"/>
+    <polygon points="414,104 468,128 430,148" fill="#0D0F13" stroke="#FFFFFF" stroke-width="5"/>
+    <polygon points="430,148 468,128 446,162" fill="#FFFFFF" stroke="#0D0F13" stroke-width="5"/>
+
+    <!-- 中心编织结（核心机身 5 层黑白穿插） -->
+    <polygon points="170,294 274,226 336,246 232,318" fill="#0D0F13" stroke="#FFFFFF" stroke-width="5"/>
+    <polygon points="212,266 326,232 362,252 256,314" fill="#FFFFFF" stroke="#0D0F13" stroke-width="6"/>
+    <polygon points="232,318 362,252 320,322 214,352" fill="#23272F" stroke="#FFFFFF" stroke-width="5"/>
+    <!-- 中心钻石高光锁扣 -->
+    <polygon points="244,274 294,254 310,282 260,302" fill="#FFFFFF" stroke="#0D0F13" stroke-width="5"/>
+    <polygon points="260,302 310,282 288,314 238,324" fill="#0D0F13" stroke="#FFFFFF" stroke-width="4.5"/>
+
+    <!-- 尾羽双色拧转折带 -->
+    <polygon points="170,294 48,414 134,378 214,324" fill="#FFFFFF" stroke="#0D0F13" stroke-width="6"/>
+    <polygon points="134,378 48,414 176,374 238,334" fill="#0D0F13" stroke="#FFFFFF" stroke-width="5"/>
+    <polygon points="176,374 238,334 276,338 206,368" fill="#E5E7EB" stroke="#0D0F13" stroke-width="5"/>
+
+    <!-- 近侧主翼多层交织羽带 -->
+    <polygon points="170,294 46,138 112,146 218,256" fill="#0D0F13" stroke="#FFFFFF" stroke-width="5"/>
+    <polygon points="112,146 184,162 266,236 202,262" fill="#FFFFFF" stroke="#0D0F13" stroke-width="6"/>
+    <polygon points="184,162 246,184 294,228 242,246" fill="#23272F" stroke="#FFFFFF" stroke-width="5"/>
+    <polygon points="46,138 148,216 170,294 116,246" fill="#FFFFFF" stroke="#0D0F13" stroke-width="6"/>
+  </g>
+</svg>

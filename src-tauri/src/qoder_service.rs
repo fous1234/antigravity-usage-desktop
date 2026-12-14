@@ -58,7 +58,6 @@ struct RawEventRow {
     is_subagent: bool,
     project_path: String,
     model_raw: String,
-    model_display: String,
     timestamp_ms: i64,
     local_date: String,
     input_tokens: u64,
@@ -911,7 +910,7 @@ impl QoderService {
     ) -> Result<Vec<RawEventRow>, String> {
         let mut sql = String::from(
             "SELECT event_key, session_id, parent_session_id, is_subagent, project_path,
-                    model_raw, model_display, timestamp_ms, local_date,
+                    model_raw, timestamp_ms, local_date,
                     input_tokens, cache_read_tokens, cache_creation_tokens,
                     output_tokens, total_tokens, credits, has_token_usage, is_estimated, context_usage_ratio
              FROM qoder_usage_events WHERE 1 = 1",
@@ -939,18 +938,17 @@ impl QoderService {
                     is_subagent: row.get::<_, i64>(3)? != 0,
                     project_path: row.get(4)?,
                     model_raw: row.get(5)?,
-                    model_display: row.get(6)?,
-                    timestamp_ms: row.get(7)?,
-                    local_date: row.get(8)?,
-                    input_tokens: row.get::<_, i64>(9)?.max(0) as u64,
-                    cache_read_tokens: row.get::<_, i64>(10)?.max(0) as u64,
-                    cache_creation_tokens: row.get::<_, i64>(11)?.max(0) as u64,
-                    output_tokens: row.get::<_, i64>(12)?.max(0) as u64,
-                    total_tokens: row.get::<_, i64>(13)?.max(0) as u64,
-                    credits: row.get::<_, f64>(14).unwrap_or(0.0).max(0.0),
-                    has_token_usage: row.get::<_, i64>(15).unwrap_or(0) != 0,
-                    is_estimated: row.get::<_, i64>(16).unwrap_or(0) != 0,
-                    context_usage_ratio: row.get(17)?,
+                    timestamp_ms: row.get(6)?,
+                    local_date: row.get(7)?,
+                    input_tokens: row.get::<_, i64>(8)?.max(0) as u64,
+                    cache_read_tokens: row.get::<_, i64>(9)?.max(0) as u64,
+                    cache_creation_tokens: row.get::<_, i64>(10)?.max(0) as u64,
+                    output_tokens: row.get::<_, i64>(11)?.max(0) as u64,
+                    total_tokens: row.get::<_, i64>(12)?.max(0) as u64,
+                    credits: row.get::<_, f64>(13).unwrap_or(0.0).max(0.0),
+                    has_token_usage: row.get::<_, i64>(14).unwrap_or(0) != 0,
+                    is_estimated: row.get::<_, i64>(15).unwrap_or(0) != 0,
+                    context_usage_ratio: row.get(16)?,
                 })
             })
             .map_err(|e| format!("映射 Qoder 事件失败: {e}"))?;
@@ -1688,7 +1686,7 @@ impl QoderService {
         let mut stmt = conn
             .prepare(
                 "SELECT event_key, session_id, parent_session_id, is_subagent, project_path,
-                        model_raw, model_display, timestamp_ms, local_date,
+                        model_raw, timestamp_ms, local_date,
                         input_tokens, cache_read_tokens, cache_creation_tokens,
                         output_tokens, total_tokens, credits, has_token_usage, is_estimated, context_usage_ratio
                  FROM qoder_usage_events
@@ -1706,18 +1704,17 @@ impl QoderService {
                     is_subagent: row.get::<_, i64>(3)? != 0,
                     project_path: row.get(4)?,
                     model_raw: row.get(5)?,
-                    model_display: row.get(6)?,
-                    timestamp_ms: row.get(7)?,
-                    local_date: row.get(8)?,
-                    input_tokens: row.get::<_, i64>(9)?.max(0) as u64,
-                    cache_read_tokens: row.get::<_, i64>(10)?.max(0) as u64,
-                    cache_creation_tokens: row.get::<_, i64>(11)?.max(0) as u64,
-                    output_tokens: row.get::<_, i64>(12)?.max(0) as u64,
-                    total_tokens: row.get::<_, i64>(13)?.max(0) as u64,
-                    credits: row.get::<_, f64>(14).unwrap_or(0.0).max(0.0),
-                    has_token_usage: row.get::<_, i64>(15).unwrap_or(0) != 0,
-                    is_estimated: row.get::<_, i64>(16).unwrap_or(0) != 0,
-                    context_usage_ratio: row.get(17)?,
+                    timestamp_ms: row.get(6)?,
+                    local_date: row.get(7)?,
+                    input_tokens: row.get::<_, i64>(8)?.max(0) as u64,
+                    cache_read_tokens: row.get::<_, i64>(9)?.max(0) as u64,
+                    cache_creation_tokens: row.get::<_, i64>(10)?.max(0) as u64,
+                    output_tokens: row.get::<_, i64>(11)?.max(0) as u64,
+                    total_tokens: row.get::<_, i64>(12)?.max(0) as u64,
+                    credits: row.get::<_, f64>(13).unwrap_or(0.0).max(0.0),
+                    has_token_usage: row.get::<_, i64>(14).unwrap_or(0) != 0,
+                    is_estimated: row.get::<_, i64>(15).unwrap_or(0) != 0,
+                    context_usage_ratio: row.get(16)?,
                 })
             })
             .map_err(|e| format!("映射 Qoder 会话详情失败: {e}"))?
