@@ -562,9 +562,12 @@ function AppShell({
               sidebarCollapsed ? "justify-center px-0" : "gap-2.5 px-2.5"
             }`}
           >
-            <div className="w-8 h-8 rounded-xl bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-950 flex items-center justify-center font-bold text-xs tracking-tight shrink-0 shadow-xs">
-              AG
-            </div>
+            <img
+              src="/brand-crane.svg"
+              alt="Antigravity Usage"
+              className="w-8 h-8 shrink-0 object-contain select-none"
+              draggable={false}
+            />
             {!sidebarCollapsed && (
               <div className="min-w-0">
                 <div className="text-sm font-semibold tracking-tight truncate">
