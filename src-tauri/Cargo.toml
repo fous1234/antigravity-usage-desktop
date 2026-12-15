@@ -1,6 +1,6 @@
 [package]
 name = "antigravity-usage-desktop"
-version = "0.7.3"
+version = "0.7.4"
 description = "纯本地离线、零账号风控的 Google Antigravity & Qoder Token 用量统计桌面应用"
 authors = ["Antigravity Usage Desktop Contributors"]
 license = "MIT"

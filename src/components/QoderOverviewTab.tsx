@@ -30,6 +30,7 @@ import {
   QoderOverviewResponse,
 } from "../types";
 import { useI18n } from "../i18n";
+import { StackedTokenTooltip } from "./StackedTokenTooltip";
 
 interface Props {
   data: QoderOverviewResponse | null;
@@ -444,21 +445,29 @@ export function QoderOverviewTab({
                     tickLine={false}
                     width={58}
                   />
-                  <Tooltip
-                    formatter={(value: unknown, name: unknown) => [
-                      formatExact(Number(value ?? 0)),
-                      String(name ?? ""),
-                    ]}
-                    contentStyle={{
-                      borderRadius: 12,
-                      border: "1px solid #27272a",
-                      backgroundColor: "#111114",
-                      color: "#fafafa",
-                      fontSize: 12,
-                    }}
-                    itemStyle={{ color: "#fafafa" }}
-                    labelStyle={{ color: "#a1a1aa", marginBottom: 4 }}
-                  />
+                  {trendMode === "tokens" ? (
+                    <Tooltip
+                      content={
+                        <StackedTokenTooltip totalLabel={t("colTotalTokens")} />
+                      }
+                    />
+                  ) : (
+                    <Tooltip
+                      formatter={(value: unknown, name: unknown) => [
+                        formatExact(Number(value ?? 0)),
+                        String(name ?? ""),
+                      ]}
+                      contentStyle={{
+                        borderRadius: 12,
+                        border: "1px solid #27272a",
+                        backgroundColor: "#111114",
+                        color: "#fafafa",
+                        fontSize: 12,
+                      }}
+                      itemStyle={{ color: "#fafafa" }}
+                      labelStyle={{ color: "#a1a1aa", marginBottom: 4 }}
+                    />
+                  )}
                   <Legend wrapperStyle={{ fontSize: 12 }} />
                   {trendMode === "calls" && (
                     <Bar
