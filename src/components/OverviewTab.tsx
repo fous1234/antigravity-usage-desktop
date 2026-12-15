@@ -36,6 +36,7 @@ import {
   QuotaSummaryResponse,
 } from "../types";
 import { useI18n } from "../i18n";
+import { StackedTokenTooltip } from "./StackedTokenTooltip";
 
 interface Props {
   data: OverviewResponse | null;
@@ -517,19 +518,9 @@ export function OverviewTab({
                     width={58}
                   />
                   <Tooltip
-                    formatter={(value: unknown, name: unknown) => [
-                      formatExact(Number(value ?? 0)),
-                      String(name ?? ""),
-                    ]}
-                    contentStyle={{
-                      borderRadius: 12,
-                      border: "1px solid #27272a",
-                      backgroundColor: "#111114",
-                      color: "#fafafa",
-                      fontSize: 12,
-                    }}
-                    itemStyle={{ color: "#fafafa" }}
-                    labelStyle={{ color: "#a1a1aa", marginBottom: 4 }}
+                    content={
+                      <StackedTokenTooltip totalLabel={t("colTotalTokens")} />
+                    }
                   />
                   <Legend wrapperStyle={{ fontSize: 12 }} />
                   <Bar

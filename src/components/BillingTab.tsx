@@ -534,7 +534,7 @@ export function BillingTab({
                   type="button"
                   onClick={() => setSortAsc((v) => !v)}
                   className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-muted)] text-[var(--fg)] transition cursor-pointer"
-                  title={sortAsc ? "ASC" : "DESC"}
+                  title={sortAsc ? t("billingSortAsc") : t("billingSortDesc")}
                 >
                   {sortAsc ? (
                     <ArrowUp className="w-3.5 h-3.5" />
