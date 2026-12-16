@@ -400,6 +400,23 @@ impl QoderService {
             .unwrap_or_else(|| "1970-01-01".to_string())
     }
 
+    fn format_local_hour_key(&self, timestamp_ms: i64) -> String {
+        if let Some(offset_secs) = self.tz_offset_secs {
+            if let Some(offset) = FixedOffset::east_opt(offset_secs) {
+                if let Some(dt) = offset.timestamp_millis_opt(timestamp_ms).single() {
+                    return dt.format("%Y-%m-%d %H:00").to_string();
+                }
+            }
+        }
+        if let Some(dt) = Local.timestamp_millis_opt(timestamp_ms).single() {
+            return dt.format("%Y-%m-%d %H:00").to_string();
+        }
+        Utc.timestamp_millis_opt(timestamp_ms)
+            .single()
+            .map(|dt| dt.format("%Y-%m-%d %H:00").to_string())
+            .unwrap_or_else(|| "1970-01-01 00:00".to_string())
+    }
+
     /// 递归扫描 ~/.qoder/projects 下的全部 .jsonl 文件（仅统计文件元数据，不读取 .auth 或其他目录）
     fn collect_jsonl_files(&self, data_dir: &Path) -> Vec<QoderFileMeta> {
         let mut results = Vec::new();
@@ -982,6 +999,7 @@ impl QoderService {
         data_dir: &Path,
         start_date: Option<&str>,
         end_date: Option<&str>,
+        granularity: &str,
         pricing: &[ModelPricing],
         aliases: &[QoderModelAlias],
     ) -> Result<QoderOverviewResponse, String> {
@@ -998,7 +1016,8 @@ impl QoderService {
         let mut any_priced = false;
         let mut root_sessions: HashSet<String> = HashSet::new();
         let mut sub_sessions: HashSet<String> = HashSet::new();
-        let mut daily_map: BTreeMap<String, UsageMetrics> = BTreeMap::new();
+        let mut active_days_set: HashSet<String> = HashSet::new();
+        let mut trend_map: BTreeMap<String, UsageMetrics> = BTreeMap::new();
 
         struct AggBucket {
             display: String,
@@ -1052,8 +1071,19 @@ impl QoderService {
                 sub_sessions.insert(ev.session_id.clone());
             }
 
-            daily_map
-                .entry(ev.local_date.clone())
+            active_days_set.insert(ev.local_date.clone());
+            let bucket_key = match granularity {
+                "hour" => self.format_local_hour_key(ev.timestamp_ms),
+                "month" => ev
+                    .local_date
+                    .get(0..7)
+                    .unwrap_or(&ev.local_date)
+                    .to_string(),
+                "week" => crate::service::iso_week_bucket(&ev.local_date),
+                _ => ev.local_date.clone(),
+            };
+            trend_map
+                .entry(bucket_key)
                 .or_default()
                 .add_event(
                     ev.input_tokens,
@@ -1132,21 +1162,29 @@ impl QoderService {
         let grand_tokens = totals.total_tokens.max(1) as f64;
         let grand_calls = totals.calls.max(1) as f64;
 
-        let daily_series: Vec<TrendPoint> = daily_map
+        let raw_buckets: BTreeMap<String, TrendPoint> = trend_map
             .into_iter()
-            .map(|(date, mut m)| {
+            .map(|(bucket, mut m)| {
                 m.finalize();
-                TrendPoint {
-                    bucket: date,
-                    calls: m.calls,
-                    input_tokens: m.input_tokens,
-                    cache_read_tokens: m.cache_read_tokens,
-                    output_tokens: m.output_tokens,
-                    total_tokens: m.total_tokens,
-                    estimated_cost_usd: m.estimated_cost_usd,
-                }
+                (
+                    bucket.clone(),
+                    TrendPoint {
+                        bucket,
+                        calls: m.calls,
+                        input_tokens: m.input_tokens,
+                        cache_read_tokens: m.cache_read_tokens,
+                        output_tokens: m.output_tokens,
+                        total_tokens: m.total_tokens,
+                        estimated_cost_usd: m.estimated_cost_usd,
+                    },
+                )
             })
             .collect();
+        let daily_series = crate::service::finalize_trend_buckets(
+            raw_buckets,
+            granularity,
+            crate::service::single_day_range(start_date, end_date),
+        );
 
         let sort_items = |a: &QoderBreakdownItem, b: &QoderBreakdownItem| {
             b.metrics
@@ -1219,7 +1257,7 @@ impl QoderService {
             token_reported_calls,
             total_sessions: root_sessions.len() as u64,
             subagent_sessions: sub_sessions.len() as u64,
-            active_days: daily_series.len() as u64,
+            active_days: active_days_set.len() as u64,
             pricing_matched: any_priced,
             daily_series,
             top_projects,
@@ -1836,7 +1874,7 @@ impl QoderService {
         pricing: &[ModelPricing],
         aliases: &[QoderModelAlias],
     ) -> Result<usize, String> {
-        let overview = self.get_overview(data_dir, start_date, end_date, pricing, aliases)?;
+        let overview = self.get_overview(data_dir, start_date, end_date, "day", pricing, aliases)?;
         let breakdown = self.get_breakdown(data_dir, start_date, end_date, pricing, aliases)?;
         let sessions = self.get_sessions(
             data_dir,

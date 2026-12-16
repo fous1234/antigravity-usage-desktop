@@ -1027,6 +1027,97 @@ fn billing_quota_ratios_and_session_cross_window_slices() {
 }
 
 #[test]
+fn hourly_granularity_single_day_24h_padding_empty_day_and_multi_day_active_only() {
+    let temp = tempdir().unwrap();
+    let data_dir = temp.path().join("antigravity_hourly");
+    fs::create_dir_all(&data_dir).unwrap();
+    let cache_db = temp.path().join("hourly_cache.db");
+    create_mock_metadata_db(&data_dir);
+
+    // 固定使用 UTC+8 时区：
+    // 2026-12-14T01:15:00Z -> 本地 2026-12-14 09:15 (09:00 桶)
+    // 2026-12-14T01:45:00Z -> 本地 2026-12-14 09:45 (09:00 桶，与上一条合并)
+    // 2026-12-14T06:20:00Z -> 本地 2026-12-14 14:20 (14:00 桶)
+    // 2026-12-15T03:10:00Z -> 本地 2026-12-15 11:10 (次日 11:00 桶)
+    write_transcript(
+        &data_dir,
+        "root-1",
+        &[
+            r#"{"type":"PLANNER_RESPONSE","created_at":"2026-12-14T01:15:00Z","model":"gemini-4-neon","input_tokens":1000,"cache_read_tokens":4000,"output_tokens":200}"#,
+            r#"{"type":"PLANNER_RESPONSE","created_at":"2026-12-14T01:45:00Z","model":"gemini-4-neon","input_tokens":500,"cache_read_tokens":1000,"output_tokens":100}"#,
+            r#"{"type":"PLANNER_RESPONSE","created_at":"2026-12-14T06:20:00Z","model":"gemini-4-neon","input_tokens":2000,"cache_read_tokens":3000,"output_tokens":300}"#,
+        ],
+    );
+    write_transcript(
+        &data_dir,
+        "root-2",
+        &[
+            r#"{"type":"PLANNER_RESPONSE","created_at":"2026-12-15T03:10:00Z","model":"gemini-4-neon","input_tokens":800,"cache_read_tokens":1200,"output_tokens":150}"#,
+        ],
+    );
+
+    let service = UsageService::with_timezone_offset(cache_db, 8 * 3600);
+    service.sync(&data_dir, false).unwrap();
+    let pricing = default_model_pricing();
+
+    // 1. 单日按小时：补齐 00:00..23:00 共 24 个槽位，09:00 合并 2 次，14:00 有 1 次，其余为 0
+    let single = service
+        .get_overview(Some("2026-12-14"), Some("2026-12-14"), "hour", &pricing)
+        .unwrap();
+    assert_eq!(single.active_days, 1);
+    assert_eq!(single.trend.len(), 24);
+    assert_eq!(single.trend[0].bucket, "00:00");
+    assert_eq!(single.trend[0].total_tokens, 0);
+    assert_eq!(single.trend[9].bucket, "09:00");
+    assert_eq!(single.trend[9].calls, 2);
+    assert_eq!(single.trend[9].total_tokens, 6800);
+    assert_eq!(single.trend[14].bucket, "14:00");
+    assert_eq!(single.trend[14].calls, 1);
+    assert_eq!(single.trend[14].total_tokens, 5300);
+    assert_eq!(single.trend[23].bucket, "23:00");
+    assert_eq!(single.trend[23].total_tokens, 0);
+
+    // 2. 单日无调用记录：返回空列表以触发前端空态
+    let empty_day = service
+        .get_overview(Some("2026-12-16"), Some("2026-12-16"), "hour", &pricing)
+        .unwrap();
+    assert!(empty_day.trend.is_empty());
+
+    // 3. 多天按小时：仅返回 3 个活跃小时，格式为 MM-DD HH:00，顺序严格递增且总和等于按日汇总
+    let multi = service
+        .get_overview(Some("2026-12-14"), Some("2026-12-15"), "hour", &pricing)
+        .unwrap();
+    assert_eq!(multi.active_days, 2);
+    assert_eq!(multi.trend.len(), 3);
+    assert_eq!(multi.trend[0].bucket, "12-14 09:00");
+    assert_eq!(multi.trend[1].bucket, "12-14 14:00");
+    assert_eq!(multi.trend[2].bucket, "12-15 11:00");
+    assert_eq!(
+        multi.trend.iter().map(|p| p.total_tokens).sum::<u64>(),
+        multi.summary.total_tokens
+    );
+
+    // 4. 按项目下钻单日按小时同样补齐 24 小时
+    let projects = service.get_project_breakdown(None, None, &pricing).unwrap();
+    let demo_proj = projects
+        .iter()
+        .find(|p| p.project_name == "demo-app")
+        .expect("demo-app project should exist");
+    let proj_detail = service
+        .get_project_detail(
+            &demo_proj.project_path,
+            Some("2026-12-14"),
+            Some("2026-12-14"),
+            "hour",
+            &pricing,
+        )
+        .unwrap();
+    assert_eq!(proj_detail.trend.len(), 24);
+    assert_eq!(proj_detail.trend[9].bucket, "09:00");
+    assert_eq!(proj_detail.trend[9].total_tokens, 6800);
+}
+
+#[test]
 #[ignore = "仅用于本机真实 Antigravity 数据只读联调验收"]
 fn real_local_antigravity_smoke_test() {
     let data_dir = antigravity_usage_desktop_lib::settings::default_antigravity_data_dir();

@@ -85,7 +85,7 @@ fn qoder_incremental_sync_metrics_privacy_and_isolation() {
     // output      = 500 + 200 + 300 = 1000
     // total       = 10500 + 2200 + 5300 = 18000
     let overview = qoder
-        .get_overview(&qoder_dir, None, None, &pricing, &[])
+        .get_overview(&qoder_dir, None, None, "day", &pricing, &[])
         .unwrap();
     assert!(overview.dir_detected);
     assert_eq!(overview.totals.calls, 3);
@@ -172,7 +172,9 @@ fn qoder_missing_directory_degrades_gracefully() {
     assert!(!sync.dir_detected);
     assert_eq!(sync.total_files, 0);
 
-    let overview = qoder.get_overview(&missing_dir, None, None, &[], &[]).unwrap();
+    let overview = qoder
+        .get_overview(&missing_dir, None, None, "day", &[], &[])
+        .unwrap();
     assert!(!overview.dir_detected);
     assert_eq!(overview.totals.total_tokens, 0);
 }
@@ -252,7 +254,7 @@ fn qoder_all_three_model_types_credits_streaming_dedup_and_migration() {
     assert_eq!(sync.total_events, 3);
 
     let overview = qoder
-        .get_overview(&qoder_dir, None, None, &[], &aliases)
+        .get_overview(&qoder_dir, None, None, "day", &[], &aliases)
         .unwrap();
     assert_eq!(overview.totals.calls, 3);
     assert_eq!(overview.token_reported_calls, 1);
@@ -286,4 +288,51 @@ fn qoder_all_three_model_types_credits_streaming_dedup_and_migration() {
     assert!((auto_model.credits - 0.75).abs() < 1e-6);
     assert!(auto_model.has_estimated);
     assert!(auto_model.metrics.input_tokens == 10000);
+
+    // 验证 Qoder 多粒度切换（hour / week / month）以及单日 24 小时补零与活跃天数口径
+    // 1. 多天按小时：仅返回 3 个活跃小时，且 active_days 仍为 3
+    let multi_hour = qoder
+        .get_overview(&qoder_dir, None, None, "hour", &[], &aliases)
+        .unwrap();
+    assert_eq!(multi_hour.active_days, 3);
+    assert_eq!(multi_hour.daily_series.len(), 3);
+    assert_eq!(
+        multi_hour.daily_series.iter().map(|p| p.total_tokens).sum::<u64>(),
+        overview.totals.total_tokens
+    );
+
+    // 2. 单日按小时：有数据时补齐 00:00..23:00 共 24 槽位，且 active_days 仍为 1
+    let first_day = &overview.daily_series[0].bucket;
+    let single_hour = qoder
+        .get_overview(
+            &qoder_dir,
+            Some(first_day),
+            Some(first_day),
+            "hour",
+            &[],
+            &aliases,
+        )
+        .unwrap();
+    assert_eq!(single_hour.active_days, 1);
+    assert_eq!(single_hour.daily_series.len(), 24);
+    assert_eq!(single_hour.daily_series[0].bucket, "00:00");
+    assert_eq!(single_hour.daily_series[23].bucket, "23:00");
+
+    // 3. 按周 / 按月粒度正常返回且总 Token 与按日一致
+    let by_week = qoder
+        .get_overview(&qoder_dir, None, None, "week", &[], &aliases)
+        .unwrap();
+    assert_eq!(by_week.active_days, 3);
+    assert_eq!(
+        by_week.daily_series.iter().map(|p| p.total_tokens).sum::<u64>(),
+        overview.totals.total_tokens
+    );
+    let by_month = qoder
+        .get_overview(&qoder_dir, None, None, "month", &[], &aliases)
+        .unwrap();
+    assert_eq!(by_month.active_days, 3);
+    assert_eq!(
+        by_month.daily_series.iter().map(|p| p.total_tokens).sum::<u64>(),
+        overview.totals.total_tokens
+    );
 }

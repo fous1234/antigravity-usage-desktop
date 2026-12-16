@@ -331,7 +331,7 @@ export interface BillingSummaryResponse {
 }
 
 export type DatePreset = "today" | "7d" | "14d" | "30d" | "all" | "custom";
-export type Granularity = "day" | "week" | "month";
+export type Granularity = "hour" | "day" | "week" | "month";
 
 export interface QoderSyncSummary {
   dirDetected: boolean;
@@ -568,10 +568,15 @@ export const api = {
     }),
   refreshQoderUsage: (forceRebuild = false) =>
     invoke<QoderSyncSummary>("refresh_qoder_usage", { forceRebuild }),
-  getQoderOverview: (startDate: string | null, endDate: string | null) =>
+  getQoderOverview: (
+    startDate: string | null,
+    endDate: string | null,
+    granularity: Granularity = "day",
+  ) =>
     invoke<QoderOverviewResponse>("get_qoder_overview", {
       startDate,
       endDate,
+      granularity,
     }),
   getQoderBreakdown: (startDate: string | null, endDate: string | null) =>
     invoke<QoderBreakdownResponse>("get_qoder_breakdown", {

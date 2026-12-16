@@ -465,6 +465,7 @@ export function OverviewTab({
             <div className="inline-flex rounded-full border border-[var(--border)] p-0.5 bg-[var(--surface-muted)]">
               {(
                 [
+                  ["hour", t("granHour")],
                   ["day", t("granDay")],
                   ["week", t("granWeek")],
                   ["month", t("granMonth")],
@@ -509,6 +510,7 @@ export function OverviewTab({
                     tick={{ fontSize: 11, fill: "#71717a" }}
                     axisLine={false}
                     tickLine={false}
+                    minTickGap={24}
                   />
                   <YAxis
                     tickFormatter={(v) => formatTokens(Number(v))}
@@ -569,6 +571,7 @@ export function OverviewTab({
                     tick={{ fontSize: 11, fill: "#71717a" }}
                     axisLine={false}
                     tickLine={false}
+                    minTickGap={24}
                   />
                   <YAxis
                     tickFormatter={(v) => formatTokens(Number(v))}

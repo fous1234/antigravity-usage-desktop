@@ -370,7 +370,7 @@ function AppShell({
     const { start, end } = getRange();
     try {
       const [ov, bd, se] = await Promise.all([
-        api.getQoderOverview(start, end),
+        api.getQoderOverview(start, end, granularity),
         api.getQoderBreakdown(start, end),
         api.getQoderSessions(start, end, {
           project: qoderProjectFilter || null,
@@ -386,7 +386,14 @@ function AppShell({
     } catch (e) {
       setError(t("errReadStats", { err: String(e) }));
     }
-  }, [isCustomRangeInvalid, getRange, qoderProjectFilter, qoderModelFilter, t]);
+  }, [
+    isCustomRangeInvalid,
+    getRange,
+    granularity,
+    qoderProjectFilter,
+    qoderModelFilter,
+    t,
+  ]);
 
   const runQoderSync = useCallback(
     async (forceRebuild = false) => {
@@ -800,6 +807,13 @@ function AppShell({
                         onClick={() => {
                           setPreset(p);
                           setDatePopoverOpen(false);
+                          if (p === "today") {
+                            setGranularity("hour");
+                          } else {
+                            setGranularity((prev) =>
+                              prev === "hour" ? "day" : prev,
+                            );
+                          }
                         }}
                         className={`px-2.5 py-1 text-xs rounded-full transition cursor-pointer ${
                           preset === p
@@ -1170,6 +1184,8 @@ function AppShell({
               data={qoderOverview}
               qoderEnabled={qoderEnabled}
               showEstimatedCost={showEstimatedCost}
+              granularity={granularity}
+              onGranularityChange={setGranularity}
               onGoSettings={() => setTab("settings")}
             />
           )}
