@@ -179,6 +179,26 @@ impl UsageService {
         }
     }
 
+    /// 将毫秒时间戳格式化为本地小时排序键（YYYY-MM-DD HH:00）
+    fn format_local_hour_key(&self, ms: i64) -> String {
+        let Some(dt_utc) = DateTime::from_timestamp_millis(ms) else {
+            return "1970-01-01 00:00".to_string();
+        };
+        if let Some(offset_secs) = self.tz_offset_secs {
+            let offset = FixedOffset::east_opt(offset_secs)
+                .unwrap_or_else(|| FixedOffset::east_opt(0).unwrap());
+            offset
+                .from_utc_datetime(&dt_utc.naive_utc())
+                .format("%Y-%m-%d %H:00")
+                .to_string()
+        } else {
+            dt_utc
+                .with_timezone(&Local)
+                .format("%Y-%m-%d %H:00")
+                .to_string()
+        }
+    }
+
     /// 扫描本地 Antigravity 目录并增量同步到缓存库
     pub fn sync(&self, data_dir: &Path, force_rebuild: bool) -> Result<SyncSummary, String> {
         let started = Instant::now();
@@ -458,7 +478,8 @@ impl UsageService {
             .prepare(
                 "SELECT e.conversation_id, COALESCE(m.root_conversation_id, e.conversation_id),
                         e.local_date, e.local_month, e.model,
-                        e.input_tokens, e.cache_read_tokens, e.output_tokens, e.tool_calls_count
+                        e.input_tokens, e.cache_read_tokens, e.output_tokens, e.tool_calls_count,
+                        e.created_at_ms
                  FROM usage_events e
                  LEFT JOIN session_meta m ON e.conversation_id = m.conversation_id
                  WHERE (?1 IS NULL OR e.local_date >= ?1)
@@ -477,6 +498,7 @@ impl UsageService {
                     r.get::<_, i64>(6)? as u64,
                     r.get::<_, i64>(7)? as u64,
                     r.get::<_, i64>(8)? as u64,
+                    r.get::<_, i64>(9)?,
                 ))
             })
             .map_err(|e| format!("读取总览结果失败: {e}"))?;
@@ -487,7 +509,8 @@ impl UsageService {
         let mut buckets: BTreeMap<String, TrendPoint> = BTreeMap::new();
 
         for row in rows.flatten() {
-            let (root_id, local_date, local_month, model, inp, cache, out, tools) = row;
+            let (root_id, local_date, local_month, model, inp, cache, out, tools, created_at_ms) =
+                row;
             let (cost, _) = estimate_cost_usd(&model, inp, cache, out, pricing);
 
             summary.calls += 1;
@@ -501,6 +524,7 @@ impl UsageService {
             active_days.insert(local_date.clone());
 
             let bucket_key = match granularity {
+                "hour" => self.format_local_hour_key(created_at_ms),
                 "month" => local_month,
                 "week" => iso_week_bucket(&local_date),
                 _ => local_date,
@@ -524,12 +548,17 @@ impl UsageService {
         }
 
         summary.finalize();
+        let trend = finalize_trend_buckets(
+            buckets,
+            granularity,
+            single_day_range(start_date, end_date),
+        );
 
         Ok(OverviewResponse {
             summary,
             session_count: root_sessions.len() as u64,
             active_days: active_days.len() as u64,
-            trend: buckets.into_values().collect(),
+            trend,
         })
     }
 
@@ -1833,7 +1862,8 @@ impl UsageService {
         };
         let sql = format!(
             "SELECT conversation_id, local_date, local_month, model,
-                    input_tokens, cache_read_tokens, output_tokens, tool_calls_count
+                    input_tokens, cache_read_tokens, output_tokens, tool_calls_count,
+                    created_at_ms
              FROM usage_events
              {where_sql}"
         );
@@ -1880,6 +1910,7 @@ impl UsageService {
             let cache_read_tokens = row.get::<_, i64>(5).unwrap_or(0).max(0) as u64;
             let output_tokens = row.get::<_, i64>(6).unwrap_or(0).max(0) as u64;
             let tool_calls = row.get::<_, i64>(7).unwrap_or(0).max(0) as u64;
+            let created_at_ms = row.get::<_, i64>(8).unwrap_or(0);
 
             let (cost, _) =
                 estimate_cost_usd(&model, input_tokens, cache_read_tokens, output_tokens, pricing);
@@ -1893,6 +1924,7 @@ impl UsageService {
             active_days.insert(local_date.clone());
 
             let bucket = match granularity {
+                "hour" => self.format_local_hour_key(created_at_ms),
                 "month" => local_month,
                 "week" => iso_week_bucket(&local_date),
                 _ => local_date,
@@ -1923,13 +1955,19 @@ impl UsageService {
             .filter(|s| s.project_path == project_path)
             .collect();
 
+        let trend = finalize_trend_buckets(
+            trend_map,
+            granularity,
+            single_day_range(start_date, end_date),
+        );
+
         Ok(ProjectDetailResponse {
             project_name: resolved_project_name,
             project_path: project_path.to_string(),
             summary,
             session_count: root_sessions.len(),
             active_days: active_days.len(),
-            trend: trend_map.into_values().collect(),
+            trend,
             sessions,
         })
     }
@@ -2181,13 +2219,81 @@ fn add_metrics(dst: &mut UsageMetrics, src: &UsageMetrics) {
 }
 
 /// 将 YYYY-MM-DD 归入 ISO 周桶（如 2026-W50）
-fn iso_week_bucket(date_str: &str) -> String {
+pub(crate) fn iso_week_bucket(date_str: &str) -> String {
     if let Ok(d) = NaiveDate::parse_from_str(date_str, "%Y-%m-%d") {
         let iso = d.iso_week();
         format!("{:04}-W{:02}", iso.year(), iso.week())
     } else {
         date_str.to_string()
     }
+}
+
+/// 判断起止日期是否为同一单日，若是则返回该日 YYYY-MM-DD
+pub(crate) fn single_day_range<'a>(
+    start_date: Option<&'a str>,
+    end_date: Option<&'a str>,
+) -> Option<&'a str> {
+    let s = start_date.map(str::trim).filter(|v| !v.is_empty())?;
+    let e = end_date.map(str::trim).filter(|v| !v.is_empty())?;
+    if s == e {
+        Some(s)
+    } else {
+        None
+    }
+}
+
+/// 统一整理趋势序列：
+/// - 当 `granularity == "hour"` 且为单日范围且存在调用时，补齐 `00:00`–`23:00` 共 24 槽位并展示为 `HH:00`；
+/// - 当 `granularity == "hour"` 且为多日范围时，仅保留活跃小时；若同属一年精简展示为 `MM-DD HH:00`，跨年保留完整年份。
+pub(crate) fn finalize_trend_buckets(
+    mut buckets: BTreeMap<String, TrendPoint>,
+    granularity: &str,
+    single_day: Option<&str>,
+) -> Vec<TrendPoint> {
+    if granularity != "hour" || buckets.is_empty() {
+        return buckets.into_values().collect();
+    }
+
+    if let Some(day) = single_day {
+        for h in 0..24 {
+            let sort_key = format!("{day} {h:02}:00");
+            buckets.entry(sort_key.clone()).or_insert_with(|| TrendPoint {
+                bucket: sort_key,
+                input_tokens: 0,
+                cache_read_tokens: 0,
+                output_tokens: 0,
+                total_tokens: 0,
+                calls: 0,
+                estimated_cost_usd: 0.0,
+            });
+        }
+        return buckets
+            .into_values()
+            .map(|mut pt| {
+                if let Some(hhmm) = pt.bucket.split_once(' ').map(|(_, t)| t) {
+                    pt.bucket = hhmm.to_string();
+                }
+                pt
+            })
+            .collect();
+    }
+
+    let years: HashSet<&str> = buckets
+        .keys()
+        .filter_map(|k| k.get(0..4))
+        .collect();
+    let multi_year = years.len() > 1;
+
+    buckets
+        .into_values()
+        .map(|mut pt| {
+            if !multi_year && pt.bucket.len() >= 16 {
+                // "YYYY-MM-DD HH:00" -> "MM-DD HH:00"
+                pt.bucket = pt.bucket[5..].to_string();
+            }
+            pt
+        })
+        .collect()
 }
 
 /// 以无锁只读模式读取 Antigravity 原生 `conversation_summaries.db`

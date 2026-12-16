@@ -661,6 +661,7 @@ fn get_qoder_overview(
     state: State<AppState>,
     start_date: Option<String>,
     end_date: Option<String>,
+    granularity: Option<String>,
 ) -> Result<QoderOverviewResponse, String> {
     let (data_dir, pricing, aliases) = {
         let cfg = state
@@ -677,6 +678,7 @@ fn get_qoder_overview(
         &data_dir,
         start_date.as_deref(),
         end_date.as_deref(),
+        granularity.as_deref().unwrap_or("day"),
         &pricing,
         &aliases,
     )

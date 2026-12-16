@@ -27,6 +27,7 @@ import {
   formatPercent,
   formatTokens,
   formatUsd,
+  Granularity,
   QoderOverviewResponse,
 } from "../types";
 import { useI18n } from "../i18n";
@@ -36,6 +37,8 @@ interface Props {
   data: QoderOverviewResponse | null;
   qoderEnabled: boolean;
   showEstimatedCost: boolean;
+  granularity: Granularity;
+  onGranularityChange: (g: Granularity) => void;
   onGoSettings: () => void;
 }
 
@@ -46,6 +49,8 @@ export function QoderOverviewTab({
   data,
   qoderEnabled,
   showEstimatedCost,
+  granularity,
+  onGranularityChange,
   onGoSettings,
 }: Props) {
   const { t } = useI18n();
@@ -408,6 +413,31 @@ export function QoderOverviewTab({
                 </button>
               ))}
             </div>
+
+            {/* 粒度切换（按时 / 按日 / 按周 / 按月） */}
+            <div className="inline-flex rounded-full border border-[var(--border)] p-0.5 bg-[var(--surface-muted)]">
+              {(
+                [
+                  ["hour", t("granHour")],
+                  ["day", t("granDay")],
+                  ["week", t("granWeek")],
+                  ["month", t("granMonth")],
+                ] as [Granularity, string][]
+              ).map(([g, label]) => (
+                <button
+                  key={g}
+                  type="button"
+                  onClick={() => onGranularityChange(g)}
+                  className={`px-2.5 py-1 text-xs rounded-full transition cursor-pointer ${
+                    granularity === g
+                      ? "bg-[var(--surface)] text-[var(--fg)] font-medium shadow-xs"
+                      : "text-[var(--fg-muted)] hover:text-[var(--fg)]"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 
@@ -435,6 +465,7 @@ export function QoderOverviewTab({
                     tick={{ fontSize: 11, fill: "#71717a" }}
                     axisLine={false}
                     tickLine={false}
+                    minTickGap={24}
                   />
                   <YAxis
                     tickFormatter={(v) =>
@@ -534,6 +565,7 @@ export function QoderOverviewTab({
                     tick={{ fontSize: 11, fill: "#71717a" }}
                     axisLine={false}
                     tickLine={false}
+                    minTickGap={24}
                   />
                   <YAxis
                     tickFormatter={(v) =>

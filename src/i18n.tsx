@@ -73,6 +73,7 @@ const zhCN = {
   legendOutput: "输出",
   trendTitle: "Token 消耗趋势（按本机时区切分）",
   trendSubtitle: "堆叠展示缓存读取、新增输入与输出 Token 变化",
+  granHour: "按时",
   granDay: "按日",
   granWeek: "按周",
   granMonth: "按月",
@@ -412,7 +413,7 @@ const zhCN = {
   qoderRealReportedLabel: "真实上报 Token",
   qoderEstimatedLabel: "本地估算 Token",
   qoderManageAliasBtn: "管理模型别名与目录",
-  qoderTrendSub: "支持按 Token / 调用次数与柱状图 / 面积图自由切换",
+  qoderTrendSub: "支持按时 / 按日 / 按周 / 按月、按 Token / 调用次数与柱状图 / 面积图自由切换",
 } as const;
 
 export type I18nKey = keyof typeof zhCN;
@@ -485,6 +486,7 @@ const enUS: Record<I18nKey, string> = {
   legendOutput: "Output",
   trendTitle: "Token Usage Trend (Local Timezone)",
   trendSubtitle: "Stacked breakdown of cache read, new input, and output tokens",
+  granHour: "Hourly",
   granDay: "Daily",
   granWeek: "Weekly",
   granMonth: "Monthly",
@@ -820,7 +822,7 @@ const enUS: Record<I18nKey, string> = {
   qoderRealReportedLabel: "Real Reported",
   qoderEstimatedLabel: "Local Estimated",
   qoderManageAliasBtn: "Manage Model Aliases & Dir",
-  qoderTrendSub: "Switch freely between Tokens / Calls and Bar / Area views",
+  qoderTrendSub: "Switch freely between Hourly / Daily / Weekly / Monthly, Tokens / Calls, and Bar / Area views",
 };
 
 interface I18nContextValue {
