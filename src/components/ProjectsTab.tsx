@@ -314,7 +314,10 @@ export function ProjectsTab({
                       />
                       <Tooltip
                         content={
-                          <StackedTokenTooltip totalLabel={t("colTotalTokens")} />
+                          <StackedTokenTooltip
+                            totalLabel={t("colTotalTokens")}
+                            cacheHitLabel={t("colCacheHitRate")}
+                          />
                         }
                       />
                       <Legend wrapperStyle={{ fontSize: 12 }} />
