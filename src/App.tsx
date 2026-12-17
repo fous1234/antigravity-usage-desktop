@@ -60,6 +60,7 @@ import { SettingsTab } from "./components/SettingsTab";
 import { QoderOverviewTab } from "./components/QoderOverviewTab";
 import { QoderBreakdownTab } from "./components/QoderBreakdownTab";
 import { QoderSessionsTab } from "./components/QoderSessionsTab";
+import { DateRangePopover } from "./components/DateRangePopover";
 
 type TabId =
   | "overview"
@@ -141,6 +142,7 @@ function AppShell({
   const [qoderModelFilter, setQoderModelFilter] = useState("");
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [datePopoverOpen, setDatePopoverOpen] = useState(false);
+  const datePickerContainerRef = useRef<HTMLDivElement>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     try {
       return localStorage.getItem("ag_sidebar_collapsed") === "1";
@@ -790,8 +792,11 @@ function AppShell({
           <div className="flex items-center gap-2">
             {tab !== "settings" && (
               <>
-                {/* 胶囊分段日期预设 + 自定义弹层 */}
-                <div className="relative flex items-center">
+                {/* 胶囊分段日期预设 + 自定义内联日历弹层 */}
+                <div
+                  ref={datePickerContainerRef}
+                  className="relative flex items-center"
+                >
                   <div className="inline-flex items-center rounded-full border border-[var(--border)] p-0.5 bg-[var(--surface-muted)]">
                     {(
                       [
@@ -826,11 +831,10 @@ function AppShell({
                     ))}
                     <button
                       onClick={() => {
-                        setPreset("custom");
                         setDatePopoverOpen((v) => !v);
                       }}
                       className={`px-2.5 py-1 text-xs rounded-full transition cursor-pointer flex items-center gap-1 ${
-                        preset === "custom"
+                        preset === "custom" || datePopoverOpen
                           ? "bg-[var(--surface)] text-[var(--fg)] font-medium shadow-xs"
                           : "text-[var(--fg-muted)] hover:text-[var(--fg)]"
                       }`}
@@ -842,70 +846,36 @@ function AppShell({
                     </button>
                   </div>
 
-                  {/* 自定义日期区间弹层 */}
+                  {/* 自绘单月内联日历区间弹层 */}
                   {datePopoverOpen && (
-                    <div className="absolute right-0 top-10 w-72 rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-xl p-4 z-30 space-y-3">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-semibold">
-                          {t("datePickerTitle")}
-                        </span>
-                        <button
-                          onClick={() => setDatePopoverOpen(false)}
-                          className="text-[11px] text-[var(--fg-muted)] hover:text-[var(--fg)] cursor-pointer"
-                        >
-                          {t("close")}
-                        </button>
-                      </div>
-                      <div className="space-y-2 text-xs">
-                        <label className="block space-y-1">
-                          <span className="text-[11px] text-[var(--fg-muted)]">
-                            {t("datePickerStart")}
-                          </span>
-                          <input
-                            type="date"
-                            value={customStart}
-                            onChange={(e) => {
-                              setPreset("custom");
-                              setCustomStart(e.target.value);
-                            }}
-                            className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] text-xs"
-                          />
-                        </label>
-                        <label className="block space-y-1">
-                          <span className="text-[11px] text-[var(--fg-muted)]">
-                            {t("datePickerEnd")}
-                          </span>
-                          <input
-                            type="date"
-                            value={customEnd}
-                            onChange={(e) => {
-                              setPreset("custom");
-                              setCustomEnd(e.target.value);
-                            }}
-                            className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] text-xs"
-                          />
-                        </label>
-                      </div>
-                      <div className="flex items-center justify-between pt-2 border-t border-[var(--border)]">
-                        <button
-                          onClick={() => {
-                            setCustomStart("");
-                            setCustomEnd("");
-                            setPreset("30d");
-                            setDatePopoverOpen(false);
-                          }}
-                          className="px-2.5 py-1 text-xs rounded-full border border-[var(--border)] text-[var(--fg-muted)] hover:text-[var(--fg)] cursor-pointer"
-                        >
-                          {t("dateRangeReset")}
-                        </button>
-                        <button
-                          onClick={() => setDatePopoverOpen(false)}
-                          className="px-3.5 py-1 text-xs font-medium rounded-full bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-950 cursor-pointer"
-                        >
-                          {t("datePickerApply")}
-                        </button>
-                      </div>
-                    </div>
+                    <DateRangePopover
+                      initialStart={preset === "custom" ? customStart : ""}
+                      initialEnd={preset === "custom" ? customEnd : ""}
+                      containerRef={datePickerContainerRef}
+                      onApply={(start, end) => {
+                        setCustomStart(start);
+                        setCustomEnd(end);
+                        setPreset("custom");
+                        setDatePopoverOpen(false);
+                        if (start === end) {
+                          setGranularity("hour");
+                        } else {
+                          setGranularity((prev) =>
+                            prev === "hour" ? "day" : prev,
+                          );
+                        }
+                      }}
+                      onReset={() => {
+                        setCustomStart("");
+                        setCustomEnd("");
+                        setPreset("30d");
+                        setGranularity((prev) =>
+                          prev === "hour" ? "day" : prev,
+                        );
+                        setDatePopoverOpen(false);
+                      }}
+                      onClose={() => setDatePopoverOpen(false)}
+                    />
                   )}
                 </div>
 
