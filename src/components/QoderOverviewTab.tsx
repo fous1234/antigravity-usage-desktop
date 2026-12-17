@@ -479,7 +479,10 @@ export function QoderOverviewTab({
                   {trendMode === "tokens" ? (
                     <Tooltip
                       content={
-                        <StackedTokenTooltip totalLabel={t("colTotalTokens")} />
+                        <StackedTokenTooltip
+                          totalLabel={t("colTotalTokens")}
+                          cacheHitLabel={t("colCacheHitRate")}
+                        />
                       }
                     />
                   ) : (
