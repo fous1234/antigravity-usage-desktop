@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Antigravity Usage Desktop",
-  "version": "0.7.7",
+  "version": "0.7.8",
   "identifier": "com.antigravity.usage-desktop",
   "build": {
     "beforeDevCommand": "pnpm dev",
@@ -12,6 +12,8 @@
   "app": {
     "windows": [
       {
+        "label": "main",
+        "create": false,
         "title": "Antigravity Usage Desktop",
         "width": 1080,
         "height": 680,

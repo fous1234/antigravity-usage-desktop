@@ -29,7 +29,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WebviewWindowBuilder};
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_notification::NotificationExt;
@@ -52,10 +52,18 @@ pub struct AppState {
     pub is_quitting: AtomicBool,
 }
 
-/// 显示并聚焦主窗口
+/// 显示并聚焦主窗口；若窗口已因关闭到托盘而销毁，则按配置即时重建
 fn show_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+        return;
+    }
+    let Some(win_cfg) = app.config().app.windows.first() else {
+        return;
+    };
+    if let Ok(window) = WebviewWindowBuilder::from_config(app, win_cfg).and_then(|b| b.build()) {
         let _ = window.show();
         let _ = window.set_focus();
     }
@@ -273,6 +281,9 @@ fn setup_tray(app: &tauri::App, lang: &str) -> tauri::Result<()> {
                 let state = app.state::<AppState>();
                 state.is_quitting.store(true, Ordering::SeqCst);
                 if let Ok(mut guard) = state.watcher.lock() {
+                    *guard = None;
+                }
+                if let Ok(mut guard) = state.qoder_watcher.lock() {
                     *guard = None;
                 }
                 app.exit(0);
@@ -842,29 +853,12 @@ pub fn run() {
             reload_watcher(app.handle());
             reload_qoder_watcher(app.handle());
 
-            // 开机自启且开启静默最小化时，隐藏主窗口仅常驻托盘
+            // 开机自启且开启静默最小化时，直接跳过创建 WebView2 窗口，仅以纯 Rust 常驻托盘
             let launched_by_autostart = std::env::args().any(|arg| arg == AUTOSTART_ARG);
-            if launched_by_autostart && start_minimized {
-                if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.hide();
-                }
+            if !(launched_by_autostart && start_minimized) {
+                show_main_window(app.handle());
             }
             Ok(())
-        })
-        .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                let state = window.state::<AppState>();
-                let should_hide = !state.is_quitting.load(Ordering::Relaxed)
-                    && state
-                        .settings
-                        .lock()
-                        .map(|s| s.close_to_tray)
-                        .unwrap_or(true);
-                if should_hide {
-                    api.prevent_close();
-                    let _ = window.hide();
-                }
-            }
         })
         .invoke_handler(tauri::generate_handler![
             scan_and_sync,
@@ -889,6 +883,28 @@ pub fn run() {
             get_qoder_session_detail,
             export_qoder_report,
         ])
-        .run(tauri::generate_context!())
-        .expect("运行 Antigravity Usage Desktop 失败");
+        .build(tauri::generate_context!())
+        .expect("初始化 Antigravity Usage Desktop 失败")
+        .run(|app_handle, event| {
+            if let RunEvent::ExitRequested { api, .. } = event {
+                let state = app_handle.state::<AppState>();
+                let keep_in_tray = !state.is_quitting.load(Ordering::Relaxed)
+                    && state
+                        .settings
+                        .lock()
+                        .map(|s| s.close_to_tray)
+                        .unwrap_or(true);
+                if keep_in_tray {
+                    // 主窗口关闭后彻底销毁以释放 WebView2 内存，仅保持 Rust 后端常驻托盘
+                    api.prevent_exit();
+                } else {
+                    if let Ok(mut guard) = state.watcher.lock() {
+                        *guard = None;
+                    }
+                    if let Ok(mut guard) = state.qoder_watcher.lock() {
+                        *guard = None;
+                    }
+                }
+            }
+        });
 }
