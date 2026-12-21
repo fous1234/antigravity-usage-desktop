@@ -296,41 +296,91 @@ function AppShell({
     preset === "custom" &&
     Boolean(customStart && customEnd && customStart > customEnd);
 
-  const fetchAllViews = useCallback(async () => {
-    if (isCustomRangeInvalid) {
-      return;
-    }
-    const { start, end } = getRange();
-    try {
-      const [ov, bi, pr, mo, se, bg, qt] = await Promise.all([
-        api.getOverview(start, end, granularity),
-        api.getBillingBreakdown(start, end, billingPeriod),
-        api.getProjectBreakdown(start, end),
-        api.getModelBreakdown(start, end),
-        api.getSessions(start, end, sessionSearch || null, sessionSort),
-        api.getBudgetStatus(),
-        api.getQuotaSummary(start, end),
-      ]);
-      setOverview(ov);
-      setBilling(bi);
-      setProjects(pr);
-      setModels(mo);
-      setSessions(se);
-      setBudgetStatus(bg);
-      setQuotaSummary(qt);
-      setError(null);
-    } catch (e) {
-      setError(t("errReadStats", { err: String(e) }));
-    }
-  }, [
-    isCustomRangeInvalid,
-    getRange,
-    granularity,
-    billingPeriod,
-    sessionSearch,
-    sessionSort,
-    t,
-  ]);
+  // 按当前激活 Tab 按需拉取 Antigravity 视图数据，避免非当前页全量查询与内存驻留
+  const fetchActiveAntigravityView = useCallback(
+    async (targetTab: TabId) => {
+      if (isCustomRangeInvalid) {
+        return;
+      }
+      const { start, end } = getRange();
+      try {
+        switch (targetTab) {
+          case "overview": {
+            const [ov, bg, qt] = await Promise.all([
+              api.getOverview(start, end, granularity),
+              api.getBudgetStatus(),
+              api.getQuotaSummary(start, end),
+            ]);
+            setOverview(ov);
+            setBudgetStatus(bg);
+            setQuotaSummary(qt);
+            break;
+          }
+          case "billing": {
+            const [bi, bg, qt] = await Promise.all([
+              api.getBillingBreakdown(start, end, billingPeriod),
+              api.getBudgetStatus(),
+              api.getQuotaSummary(start, end),
+            ]);
+            setBilling(bi);
+            setBudgetStatus(bg);
+            setQuotaSummary(qt);
+            break;
+          }
+          case "projects": {
+            const [pr, bg] = await Promise.all([
+              api.getProjectBreakdown(start, end),
+              api.getBudgetStatus(),
+            ]);
+            setProjects(pr);
+            setBudgetStatus(bg);
+            break;
+          }
+          case "models": {
+            const [mo, bg] = await Promise.all([
+              api.getModelBreakdown(start, end),
+              api.getBudgetStatus(),
+            ]);
+            setModels(mo);
+            setBudgetStatus(bg);
+            break;
+          }
+          case "sessions": {
+            const [se, bg] = await Promise.all([
+              api.getSessions(start, end, sessionSearch || null, sessionSort),
+              api.getBudgetStatus(),
+            ]);
+            setSessions(se);
+            setBudgetStatus(bg);
+            break;
+          }
+          case "settings": {
+            const [bg, qt] = await Promise.all([
+              api.getBudgetStatus(),
+              api.getQuotaSummary(start, end),
+            ]);
+            setBudgetStatus(bg);
+            setQuotaSummary(qt);
+            break;
+          }
+          default:
+            return;
+        }
+        setError(null);
+      } catch (e) {
+        setError(t("errReadStats", { err: String(e) }));
+      }
+    },
+    [
+      isCustomRangeInvalid,
+      getRange,
+      granularity,
+      billingPeriod,
+      sessionSearch,
+      sessionSort,
+      t,
+    ],
+  );
 
   const handleExport = async (format: ExportFormat) => {
     setExportMenuOpen(false);
@@ -365,37 +415,53 @@ function AppShell({
     }
   };
 
-  const fetchQoderViews = useCallback(async () => {
-    if (isCustomRangeInvalid) {
-      return;
-    }
-    const { start, end } = getRange();
-    try {
-      const [ov, bd, se] = await Promise.all([
-        api.getQoderOverview(start, end, granularity),
-        api.getQoderBreakdown(start, end),
-        api.getQoderSessions(start, end, {
-          project: qoderProjectFilter || null,
-          model: qoderModelFilter || null,
-          page: 1,
-          pageSize: 100,
-        }),
-      ]);
-      setQoderOverview(ov);
-      setQoderBreakdown(bd);
-      setQoderSessions(se);
-      setError(null);
-    } catch (e) {
-      setError(t("errReadStats", { err: String(e) }));
-    }
-  }, [
-    isCustomRangeInvalid,
-    getRange,
-    granularity,
-    qoderProjectFilter,
-    qoderModelFilter,
-    t,
-  ]);
+  // 按当前激活 Tab 按需拉取 Qoder 视图数据
+  const fetchActiveQoderView = useCallback(
+    async (targetTab: TabId) => {
+      if (isCustomRangeInvalid) {
+        return;
+      }
+      const { start, end } = getRange();
+      try {
+        switch (targetTab) {
+          case "qoder-overview": {
+            const ov = await api.getQoderOverview(start, end, granularity);
+            setQoderOverview(ov);
+            break;
+          }
+          case "qoder-breakdown":
+          case "settings": {
+            const bd = await api.getQoderBreakdown(start, end);
+            setQoderBreakdown(bd);
+            break;
+          }
+          case "qoder-sessions": {
+            const se = await api.getQoderSessions(start, end, {
+              project: qoderProjectFilter || null,
+              model: qoderModelFilter || null,
+              page: 1,
+              pageSize: 100,
+            });
+            setQoderSessions(se);
+            break;
+          }
+          default:
+            return;
+        }
+        setError(null);
+      } catch (e) {
+        setError(t("errReadStats", { err: String(e) }));
+      }
+    },
+    [
+      isCustomRangeInvalid,
+      getRange,
+      granularity,
+      qoderProjectFilter,
+      qoderModelFilter,
+      t,
+    ],
+  );
 
   const runQoderSync = useCallback(
     async (forceRebuild = false) => {
@@ -404,14 +470,14 @@ function AppShell({
       try {
         const s = await api.refreshQoderUsage(forceRebuild);
         setQoderSyncInfo(s);
-        await fetchQoderViews();
+        await fetchActiveQoderView(tab);
       } catch (e) {
         setError(t("errScanLogs", { err: String(e) }));
       } finally {
         setLoading(false);
       }
     },
-    [fetchQoderViews, t],
+    [fetchActiveQoderView, tab, t],
   );
 
   const handleExportQoder = async (format: "json" | "csv") => {
@@ -463,14 +529,14 @@ function AppShell({
       try {
         const s = await api.scanAndSync(forceRebuild);
         setSyncInfo(s);
-        await fetchAllViews();
+        await fetchActiveAntigravityView(tab);
       } catch (e) {
         setError(t("errScanLogs", { err: String(e) }));
       } finally {
         setLoading(false);
       }
     },
-    [fetchAllViews, t],
+    [fetchActiveAntigravityView, tab, t],
   );
 
   // 启动时加载设置并执行一次自动增量扫描
@@ -519,18 +585,19 @@ function AppShell({
     };
   }, []);
 
-  // 筛选条件变化时直接查本地缓存库（无需重扫磁盘）
+  // 筛选条件或当前 Tab 变化时按需查本地缓存库（无需重扫磁盘，且跳过非激活视图）
   useEffect(() => {
     if (syncInfo) {
-      fetchAllViews();
+      void fetchActiveAntigravityView(tab);
     }
-  }, [fetchAllViews, syncInfo]);
+  }, [fetchActiveAntigravityView, syncInfo, tab]);
 
   useEffect(() => {
-    if (qoderSyncInfo) {
-      fetchQoderViews();
+    const qoderActive = settingsRes?.settings.qoderEnabled ?? true;
+    if (qoderSyncInfo || (tab === "settings" && qoderActive)) {
+      void fetchActiveQoderView(tab);
     }
-  }, [fetchQoderViews, qoderSyncInfo]);
+  }, [fetchActiveQoderView, qoderSyncInfo, settingsRes?.settings.qoderEnabled, tab]);
 
   const showEstimatedCost = settingsRes?.settings.showEstimatedCost ?? true;
   const qoderEnabled = settingsRes?.settings.qoderEnabled ?? true;
@@ -1192,12 +1259,12 @@ function AppShell({
                 if (resyncNeeded) {
                   await runSync(true);
                 } else {
-                  await fetchAllViews();
+                  await fetchActiveAntigravityView(tab);
                 }
                 if (qoderResyncNeeded) {
                   await runQoderSync(true);
-                } else if (qoderSyncInfo) {
-                  await fetchQoderViews();
+                } else if (qoderSyncInfo || res.settings.qoderEnabled) {
+                  await fetchActiveQoderView(tab);
                 }
               }}
               onForceRebuild={() => runSync(true)}
